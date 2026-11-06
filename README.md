@@ -4,6 +4,16 @@ Local NetworkManager JSON/JSONL adapter and user D-Bus service for Shelllist and
 
 `nm-daemon` is the current project, Rust package, binary, Nix package, and repository name. It is not a human Wi-Fi menu: it exposes a frontend-facing protocol while Shelllist owns UI, prompts, forms, and presentation. The current JSON protocol is `nm-api` version 2; CLI, D-Bus and Unix ingress share the producer-owned contract.
 
+## Portal execution
+
+The package includes [`nm-portal-launch`](docs/portal-launcher.md), the native
+browser/workspace executor previously built in Shelllist. The UI invokes it only
+after an acknowledged `network.portalClaim`, in the graphical caller's environment,
+and reports its outcome with `network.portalComplete`. Network identity,
+deduplication, fallback selection and single-use deadlines remain daemon-owned.
+The executable retains the private browser profile and `opened`/`failed`/`uncertain`
+outcomes; it never retries. Run `cargo test --locked --bin nm-portal-launch`.
+
 ## Current state
 
 - Long-lived user D-Bus service is implemented at `org.laufan.NmDaemon` and packaged as `nm-daemon.service`.
