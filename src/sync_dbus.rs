@@ -13,15 +13,35 @@
 //! if a call is made from inside an async task, as zbus 5's blocking API did, so
 //! a misplaced call fails loudly instead of stalling a worker.
 use std::future::Future;
+use std::{fmt, io};
 
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::runtime::Handle;
 use zbus::names::{BusName, InterfaceName, MemberName};
 use zbus::{ObjectPath, OwnedGuid};
 
+/// A connection was built off a Tokio runtime thread. This is a bug in the
+/// caller, never a D-Bus, NetworkManager or authentication condition, so
+/// `error.rs` reports it as an internal error.
+#[derive(Debug)]
+pub(crate) struct NoRuntime;
+impl fmt::Display for NoRuntime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("sync D-Bus connection built outside a Tokio runtime")
+    }
+}
+impl std::error::Error for NoRuntime {}
+
+pub(crate) fn is_no_runtime(error: &zbus::Error) -> bool {
+    matches!(
+        error,
+        zbus::Error::InputOutput(error)
+            if error.get_ref().is_some_and(|inner| inner.is::<NoRuntime>())
+    )
+}
+
 fn current_runtime() -> zbus::Result<Handle> {
-    // zbus reports a connection it has no runtime for as unsupported too.
-    Handle::try_current().map_err(|_| zbus::Error::Unsupported)
+    Handle::try_current().map_err(|_| io::Error::other(NoRuntime).into())
 }
 
 #[derive(Clone, Debug)]

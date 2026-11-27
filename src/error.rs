@@ -466,6 +466,9 @@ fn classify_zbus_source(
     operation: ErrorOperation,
 ) -> Option<(ErrorCode, ErrorSource)> {
     let error = find_cause::<zbus::Error>(error)?;
+    if crate::sync_dbus::is_no_runtime(error) {
+        return Some((ErrorCode::InternalError, ErrorSource::Internal));
+    }
     Some((zbus_error_code(error, operation), ErrorSource::Dbus))
 }
 
@@ -658,6 +661,24 @@ mod tests {
             if operation == ErrorOperation::ParseRequest {
                 assert_eq!(report.details["field"], "target");
             }
+        }
+    }
+
+    #[test]
+    fn a_connection_built_off_the_runtime_is_an_internal_error() {
+        // No Tokio runtime on this test thread; build fails before any I/O.
+        let error = crate::sync_dbus::connection::Builder::system()
+            .build()
+            .map(drop)
+            .unwrap_err();
+        assert!(crate::sync_dbus::is_no_runtime(&error));
+        for operation in [ErrorOperation::Connect, ErrorOperation::Status] {
+            let report = ErrorReport::from_error(
+                &ensure_domain(operation, error.clone().into()),
+                ErrorOperation::Unknown,
+            );
+            assert_eq!(report.code, ErrorCode::InternalError, "{operation:?}");
+            assert_eq!(report.source, ErrorSource::Internal, "{operation:?}");
         }
     }
 
