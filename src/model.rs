@@ -6,7 +6,7 @@ pub(crate) use crate::qr::wifi_qr_payload;
 
 use anyhow::{Result, bail};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 mod identity;
 mod network;

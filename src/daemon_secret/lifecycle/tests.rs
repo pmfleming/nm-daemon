@@ -2,9 +2,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::sync_dbus::{Connection, Proxy};
 use anyhow::Result;
-use zbus::blocking::{Connection, Proxy};
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use super::super::{REGISTERED, with_pending_registry};
 
@@ -146,7 +146,10 @@ fn restart_recovers_registration_and_fences_pending_work_and_secrets() -> Result
             )?;
             let executor = tokio::runtime::Runtime::new()?;
             let runtime = DaemonRuntime::start(nm, executor.handle().clone())?;
-            super::super::export_secret_agent(&connection, &runtime)?;
+            connection.block_on(super::super::export_secret_agent(
+                connection.inner(),
+                &runtime,
+            ))?;
             let watch = executor.spawn(super::watch_network_manager(Arc::clone(&runtime)));
 
             // Starting without NM is supported and must not register/auto-activate it.
@@ -297,7 +300,7 @@ fn restart_recovers_registration_and_fences_pending_work_and_secrets() -> Result
                         &(opaque, OwnedObjectPath::try_from(PROFILE)?),
                     );
                     assert!(
-                        matches!(result, Err(zbus::Error::MethodError(ref name, _, _)) if name.as_str() == "org.freedesktop.DBus.Error.NotSupported"),
+                        matches!(result, Err(zbus::Error::FDO(ref e)) if matches!(**e, zbus::fdo::Error::NotSupported(_))),
                         "opaque values must not become false durable acknowledgements"
                     );
                 }
@@ -348,7 +351,7 @@ fn restart_recovers_registration_and_fences_pending_work_and_secrets() -> Result
                 ),
             );
             assert!(
-                matches!(result, Err(zbus::Error::MethodError(ref name, _, _)) if name.as_str() == "org.freedesktop.DBus.Error.AccessDenied")
+                matches!(result, Err(zbus::Error::FDO(ref e)) if matches!(**e, zbus::fdo::Error::AccessDenied(_)))
             );
 
             // Permission errors must not downgrade capabilities. Only UnknownMethod does.

@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Result, ensure};
-use zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 use super::super::{ConnectionSettings, Nm, SETTINGS_CONNECTION_IFACE};
 use crate::network_credentials::{AGENT_OWNED, flags, known_keys};
@@ -72,7 +72,7 @@ impl Nm {
         // No certificate/key files are removed by us.
         let update_flags = 0x2u32 | 0x10 | 0x20 | 0x40;
         let args = HashMap::from([("version-id", owned_value(version)?)]);
-        let _: HashMap<String, OwnedValue> =
+        let _: HashMap<String, OwnedVariant> =
             proxy.call("Update2", &(ConnectionSettings::new(), update_flags, args))?;
         ensure!(
             self.current_owner()? == owner,

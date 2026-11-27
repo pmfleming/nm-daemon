@@ -48,6 +48,7 @@ mod portal;
 mod protocol;
 mod qr;
 mod random;
+mod sync_dbus;
 mod variant;
 
 #[cfg(test)]

@@ -37,7 +37,7 @@ fn profile_matching_obeys_identity_and_radio_restrictions_in_both_paths() -> any
             frequency,
             ..Default::default()
         };
-        let path = zvariant::OwnedObjectPath::try_from("/settings/1")?;
+        let path = zbus::OwnedObjectPath::try_from("/settings/1")?;
         let candidate =
             super::saved_wifi_profile_candidate_from_settings(&path, &settings).unwrap();
         assert_eq!(
@@ -142,10 +142,7 @@ fn ip_profiles_preserve_defaults_signed_values_and_family_boundaries() -> anyhow
             1_u32,
             owned_value("bad key")?,
         )])])?,
-        owned_value(vec![
-            zvariant::Value::new(address),
-            zvariant::Value::new(7_u32),
-        ])?,
+        owned_value(vec![zbus::Variant::new(address), zbus::Variant::new(7_u32)])?,
     ] {
         assert!(super::setting_address_data(&malformed).is_none());
         assert!(super::setting_route_data(&malformed).is_none());

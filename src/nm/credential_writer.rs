@@ -2,9 +2,9 @@
 //! SecretAgent callback: GetSecrets can consult agents.
 use std::collections::HashMap;
 
+use crate::sync_dbus::Proxy;
 use anyhow::{Context, Result, ensure};
-use zbus::blocking::Proxy;
-use zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 use super::{ConnectionSettings, Nm, SETTINGS_CONNECTION_IFACE};
 use crate::network_credentials::{
@@ -139,7 +139,7 @@ impl Nm {
         );
         let flags = 1u32 | if block_autoconnect { 0x20 } else { 0 }; // TO_DISK
         let args = HashMap::from([("version-id", owned_value(edit.version)?)]);
-        let _: HashMap<String, OwnedValue> = proxy.call("Update2", &(edit.settings, flags, args))
+        let _: HashMap<String, OwnedVariant> = proxy.call("Update2", &(edit.settings, flags, args))
             .map_err(|_| anyhow::anyhow!("NetworkManager did not acknowledge a durable profile update; re-inventory before retrying"))?;
         ensure!(
             self.current_owner()? == edit.owner,

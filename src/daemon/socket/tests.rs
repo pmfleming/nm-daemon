@@ -23,8 +23,8 @@ struct Rig {
     bus: TestBus,
     fake: Fixture,
     runtime: Arc<crate::daemon_runtime::DaemonRuntime>,
-    connection: zbus::blocking::Connection,
-    client: zbus::blocking::Connection,
+    connection: crate::sync_dbus::Connection,
+    client: crate::sync_dbus::Connection,
     directory: PathBuf,
     stop: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<Result<()>>>,
@@ -36,12 +36,12 @@ impl Rig {
         let fake = Fixture { state, _peer: peer };
         let handle = tokio::runtime::Handle::current();
         let runtime = crate::daemon_runtime::DaemonRuntime::start(nm, handle.clone())?;
-        let connection = zbus::blocking::connection::Builder::address(bus.address())?
-            .name(crate::protocol::DBUS_BUS_NAME)?
+        let connection = crate::sync_dbus::connection::Builder::address(bus.address())
+            .name(crate::protocol::DBUS_BUS_NAME)
             .serve_at(
                 DBUS_OBJECT_PATH,
                 NmDaemonInterface::new(runtime.clone(), &handle),
-            )?
+            )
             .build()?;
         let client = bus.connect()?;
         // The workflow directory includes the test name and exceeds SUN_LEN;
@@ -96,8 +96,8 @@ impl Rig {
             })
         })
     }
-    fn dbus(&self) -> Result<zbus::blocking::Proxy<'_>> {
-        Ok(zbus::blocking::Proxy::new(
+    fn dbus(&self) -> Result<crate::sync_dbus::Proxy<'_>> {
+        Ok(crate::sync_dbus::Proxy::new(
             &self.client,
             crate::protocol::DBUS_BUS_NAME,
             DBUS_OBJECT_PATH,

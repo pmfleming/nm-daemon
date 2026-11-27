@@ -11,7 +11,7 @@ use std::sync::{
 };
 use std::time::Duration;
 use std::time::Instant;
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 fn request() -> PendingSecretRequest {
     PendingSecretRequest::new(
@@ -84,7 +84,7 @@ fn dbus_reply_arrives_while_persistence_is_still_blocked() -> Result<()> {
                     release: Arc::new(Mutex::new(wait)),
                 },
             )?;
-            let proxy = zbus::blocking::Proxy::new(
+            let proxy = crate::sync_dbus::Proxy::new(
                 &peer.client,
                 ":1.0",
                 "/test",

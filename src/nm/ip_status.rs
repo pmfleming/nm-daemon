@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+use crate::sync_dbus::Proxy;
 use anyhow::{Context, Result};
-use zbus::blocking::Proxy;
-use zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 use super::{DEVICE_IFACE, Nm, nonempty_string};
 use crate::model::{DhcpLeaseStatus, IpAddressEntry, IpRouteEntry, IpStatus};
@@ -88,13 +88,13 @@ impl Nm {
         property: (&str, &str),
     ) -> Option<DhcpLeaseStatus> {
         let config = self.ip_config_proxy(device_path, property).ok().flatten()?;
-        let options: HashMap<String, OwnedValue> = config.get_property("Options").ok()?;
+        let options: HashMap<String, OwnedVariant> = config.get_property("Options").ok()?;
         dhcp_lease_from_options(&options)
     }
 }
 
 pub(super) fn dhcp_lease_from_options(
-    options: &HashMap<String, OwnedValue>,
+    options: &HashMap<String, OwnedVariant>,
 ) -> Option<DhcpLeaseStatus> {
     let option_string = |key: &str| setting_string(options, key).filter(|value| !value.is_empty());
     let option_u64 = |key: &str| {
@@ -121,7 +121,7 @@ pub(super) fn dhcp_lease_from_options(
 
 fn address_entries(config: &Proxy<'_>) -> Vec<IpAddressEntry> {
     config
-        .get_property::<Vec<HashMap<String, OwnedValue>>>("AddressData")
+        .get_property::<Vec<HashMap<String, OwnedVariant>>>("AddressData")
         .unwrap_or_default()
         .iter()
         .filter_map(|entry| {
@@ -135,7 +135,7 @@ fn address_entries(config: &Proxy<'_>) -> Vec<IpAddressEntry> {
 
 fn route_entries(config: &Proxy<'_>) -> Vec<IpRouteEntry> {
     config
-        .get_property::<Vec<HashMap<String, OwnedValue>>>("RouteData")
+        .get_property::<Vec<HashMap<String, OwnedVariant>>>("RouteData")
         .unwrap_or_default()
         .iter()
         .filter_map(|entry| {
@@ -151,7 +151,7 @@ fn route_entries(config: &Proxy<'_>) -> Vec<IpRouteEntry> {
 
 fn nameserver_entries(config: &Proxy<'_>) -> Option<Vec<String>> {
     let entries = config
-        .get_property::<Vec<HashMap<String, OwnedValue>>>("NameserverData")
+        .get_property::<Vec<HashMap<String, OwnedVariant>>>("NameserverData")
         .ok()?
         .iter()
         .filter_map(|entry| setting_string(entry, "address"))

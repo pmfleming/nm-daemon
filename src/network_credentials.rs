@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, Result, ensure};
-use zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 use crate::variant::{
     ConnectionSettings, owned_value, setting, setting_text, value_dicts, value_string_map,
@@ -69,7 +69,7 @@ pub(crate) fn public_settings(settings: &ConnectionSettings) -> Result<Connectio
         if section == "wireguard"
             && let Some(value) = data.remove("peers")
         {
-            let mut peers: Vec<HashMap<String, OwnedValue>> = value.try_into()?;
+            let mut peers: Vec<HashMap<String, OwnedVariant>> = value.try_into()?;
             for peer in &mut peers {
                 peer.remove("preshared-key");
             }
@@ -185,7 +185,7 @@ pub(crate) fn default_secret_key_for_setting(section: &str) -> &'static str {
 }
 
 /// Settings whose credentials must be preserved before a durable profile edit.
-pub(crate) fn requires_secrets(section: &str, data: &HashMap<String, OwnedValue>) -> bool {
+pub(crate) fn requires_secrets(section: &str, data: &HashMap<String, OwnedVariant>) -> bool {
     if section == "802-11-wireless-security" {
         matches!(
             setting::<&str>(data, "key-mgmt"),
@@ -250,14 +250,14 @@ fn peer_key(key: &str) -> Option<&str> {
 
 /// Read-only inspection borrows peer dictionaries, including credential values.
 /// As with owned decoding, malformed keys or containers reject the entire array.
-fn peer_dicts(section: &HashMap<String, OwnedValue>) -> Result<Vec<&zvariant::Dict<'_, '_>>> {
+fn peer_dicts(section: &HashMap<String, OwnedVariant>) -> Result<Vec<&zbus::Dict<'_, '_>>> {
     section.get("peers").map_or_else(
         || Ok(Vec::new()),
         |value| value_dicts(value).context("invalid WireGuard peers"),
     )
 }
 
-fn peers(section: &HashMap<String, OwnedValue>) -> Result<Vec<HashMap<String, OwnedValue>>> {
+fn peers(section: &HashMap<String, OwnedVariant>) -> Result<Vec<HashMap<String, OwnedVariant>>> {
     match section.get("peers") {
         Some(value) => Ok(value.try_clone()?.try_into()?),
         None => Ok(Vec::new()),
@@ -266,9 +266,9 @@ fn peers(section: &HashMap<String, OwnedValue>) -> Result<Vec<HashMap<String, Ow
 
 /// Resolve once and reject both missing and duplicate identities before mutation.
 fn unique_peer<'a>(
-    peers: &'a mut [HashMap<String, OwnedValue>],
+    peers: &'a mut [HashMap<String, OwnedVariant>],
     public: &str,
-) -> Result<&'a mut HashMap<String, OwnedValue>> {
+) -> Result<&'a mut HashMap<String, OwnedVariant>> {
     let mut matches = peers
         .iter_mut()
         .filter(|p| setting::<&str>(p, "public-key") == Some(public));
@@ -285,10 +285,10 @@ fn unique_peer<'a>(
 /// Decode and validate before replacing the array, so invalid identities never
 /// change the destination. All peer writes preserve unrelated public fields.
 fn set_peer_value(
-    values: &mut HashMap<String, OwnedValue>,
+    values: &mut HashMap<String, OwnedVariant>,
     public: &str,
     key: &str,
-    value: OwnedValue,
+    value: OwnedVariant,
 ) -> Result<()> {
     let mut peers = peers(values)?;
     unique_peer(&mut peers, public)?.insert(key.into(), value);
@@ -297,7 +297,7 @@ fn set_peer_value(
 }
 
 fn extend_vpn_map<'a>(
-    values: &mut HashMap<String, OwnedValue>,
+    values: &mut HashMap<String, OwnedVariant>,
     key: &str,
     entries: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Result<()> {
@@ -344,7 +344,7 @@ pub(crate) fn flags(settings: &ConnectionSettings, section: &str, key: &str) -> 
     Ok(value)
 }
 
-fn flag_value(values: &HashMap<String, OwnedValue>, key: &str) -> Result<u32> {
+fn flag_value(values: &HashMap<String, OwnedVariant>, key: &str) -> Result<u32> {
     Ok(values.get(key).map(u32::try_from).transpose()?.unwrap_or(0))
 }
 
@@ -471,9 +471,12 @@ pub(crate) fn merge_secrets(
     Ok(())
 }
 
-fn merge_peer_secrets(dest: &mut HashMap<String, OwnedValue>, incoming: OwnedValue) -> Result<()> {
+fn merge_peer_secrets(
+    dest: &mut HashMap<String, OwnedVariant>,
+    incoming: OwnedVariant,
+) -> Result<()> {
     let mut target_peers = peers(dest)?;
-    for mut peer in Vec::<HashMap<String, OwnedValue>>::try_from(incoming)? {
+    for mut peer in Vec::<HashMap<String, OwnedVariant>>::try_from(incoming)? {
         let Some(secret) = peer.remove("preshared-key") else {
             continue;
         };
@@ -495,7 +498,7 @@ pub(crate) fn has_secrets(settings: &ConnectionSettings) -> bool {
             || (section == "wireguard"
                 && peer_dicts(values).is_ok_and(|peers| {
                     peers.iter().any(|peer| {
-                        peer.get::<_, &zvariant::Value>(&"preshared-key")
+                        peer.get::<_, &zbus::Variant>(&"preshared-key")
                             .is_ok_and(|value| value.is_some())
                     })
                 }))
@@ -541,7 +544,7 @@ mod tests {
         Ok(())
     }
 
-    fn peer(public: &str) -> Result<HashMap<String, zvariant::OwnedValue>> {
+    fn peer(public: &str) -> Result<HashMap<String, zbus::OwnedVariant>> {
         value_map([
             ("public-key", public.into()),
             ("endpoint", "keep-endpoint".into()),
@@ -549,7 +552,7 @@ mod tests {
         ])
     }
 
-    fn with_peers(peers: Vec<HashMap<String, zvariant::OwnedValue>>) -> Result<ConnectionSettings> {
+    fn with_peers(peers: Vec<HashMap<String, zbus::OwnedVariant>>) -> Result<ConnectionSettings> {
         Ok(ConnectionSettings::from([(
             "wireguard".into(),
             value_map([("peers", peers.into())])?,

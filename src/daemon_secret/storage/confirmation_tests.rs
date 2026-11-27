@@ -10,7 +10,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 const PATH: &str = "/test/profile";
 const ACTIVATION: &str = "/test/active";
@@ -118,8 +118,8 @@ impl Profile {
         &self,
         settings: ConnectionSettings,
         flags: u32,
-        args: HashMap<String, OwnedValue>,
-    ) -> zbus::fdo::Result<HashMap<String, OwnedValue>> {
+        args: HashMap<String, OwnedVariant>,
+    ) -> zbus::fdo::Result<HashMap<String, OwnedVariant>> {
         let mut state = self.0.lock().unwrap();
         assert_eq!(state.active, 2);
         assert!(

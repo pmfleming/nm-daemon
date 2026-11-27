@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, btree_map::Entry};
 use std::fs;
 
 use anyhow::{Context, Result};
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use super::{AP_IFACE, DEVICE_IFACE, NM_DEVICE_TYPE_WIFI, Nm, WIFI_IFACE};
 use crate::model::{

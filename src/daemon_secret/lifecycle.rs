@@ -123,9 +123,8 @@ async fn register_for_owner(connection: &Connection, owner: &str) -> Result<bool
         .await
     {
         Ok(()) => Ok(true),
-        Err(zbus::Error::MethodError(name, _, _))
-            if name.as_str() == "org.freedesktop.DBus.Error.UnknownMethod" =>
-        {
+        // zbus 6 reports fdo-named error replies as Error::FDO, not MethodError.
+        Err(zbus::Error::FDO(error)) if matches!(*error, zbus::fdo::Error::UnknownMethod(_)) => {
             manager
                 .call::<_, _, ()>("Register", &(SECRET_AGENT_ID,))
                 .await?;

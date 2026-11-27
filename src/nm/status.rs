@@ -1,6 +1,6 @@
+use crate::sync_dbus::Proxy;
 use anyhow::{Context, Result};
-use zbus::blocking::Proxy;
-use zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 use super::inventory::{active_connection_state_name, device_state_name};
 use super::ip_status::IpFamily;
@@ -515,7 +515,7 @@ fn active_connection_profile(
         .cloned()
 }
 
-fn value_u64(value: &OwnedValue) -> Option<u64> {
+fn value_u64(value: &OwnedVariant) -> Option<u64> {
     value.try_clone().ok()?.try_into().ok()
 }
 

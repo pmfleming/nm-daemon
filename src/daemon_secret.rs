@@ -4,10 +4,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+use crate::sync_dbus::Connection;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use zbus::blocking::Connection;
 use zbus::message::Header;
 
 #[cfg(test)]
@@ -19,7 +19,7 @@ mod regressions;
 mod session;
 mod storage;
 pub(crate) use lifecycle::watch_network_manager;
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::daemon_runtime::DaemonRuntime;
 use crate::generated::SECRET_TIMEOUT;
@@ -104,13 +104,14 @@ impl SecretAgentInterface {
     }
 }
 
-pub(crate) fn export_secret_agent(
-    system_connection: &Connection,
+pub(crate) async fn export_secret_agent(
+    system_connection: &zbus::Connection,
     runtime: &Arc<DaemonRuntime>,
 ) -> Result<()> {
     system_connection
         .object_server()
         .at(SECRET_AGENT_OBJECT_PATH, SecretAgentInterface::new(runtime))
+        .await
         .context("export nm-daemon SecretAgent on system D-Bus")?;
     Ok(())
 }

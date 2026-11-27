@@ -8,11 +8,9 @@ use std::time::Duration;
 use anyhow::Result;
 use clap::Parser;
 use serde_json::{Value, json};
-use zbus::{
-    blocking::{Connection, Proxy, connection::Builder},
-    message::Header,
-    object_server::SignalEmitter,
-};
+use zbus::{message::Header, object_server::SignalEmitter};
+
+use crate::sync_dbus::{Connection, Proxy, connection::Builder};
 
 use super::{ForwardOutcome, dispatch_forward, forward_connect, safety};
 use crate::cli::{Cli, Command, WifiCommand};
@@ -126,7 +124,7 @@ impl Fixture {
         let effects = Arc::new(AtomicUsize::new(0));
         let owners = Arc::new(Mutex::new(Vec::new()));
         let status = Arc::new(Mutex::new(terminal_status().to_string()));
-        let server = Builder::address(bus.address())?
+        let server = Builder::address(bus.address())
             .serve_at(
                 DBUS_OBJECT_PATH,
                 Service {
@@ -135,10 +133,10 @@ impl Fixture {
                     owners: owners.clone(),
                     status: status.clone(),
                 },
-            )?
-            .name(DBUS_BUS_NAME)?
+            )
+            .name(DBUS_BUS_NAME)
             .build()?;
-        let client = Builder::address(bus.address())?
+        let client = Builder::address(bus.address())
             .method_timeout(Duration::from_millis(500))
             .build()?;
         Ok(Self {
@@ -227,7 +225,9 @@ fn applied_but_unanswered_calls_never_fall_back() -> Result<()> {
                     Reply::Rejected,
                 ] {
                     let fixture = Fixture::new(reply)?;
-                    let result = dispatch_forward(&fixture.proxy()?, &command(&args));
+                    let result = fixture
+                        .client
+                        .block_on(dispatch_forward(fixture.proxy()?.inner(), &command(&args)));
                     match reply {
                         Reply::Success
                             if !matches!(
@@ -271,7 +271,10 @@ fn absent_service_allows_direct_fallback_without_dispatch() -> Result<()> {
             let connection = bus.connect()?;
             let proxy = Proxy::new(&connection, DBUS_BUS_NAME, DBUS_OBJECT_PATH, DBUS_INTERFACE)?;
             assert!(matches!(
-                dispatch_forward(&proxy, &command(&["wifi", "disconnect"]))?,
+                connection.block_on(dispatch_forward(
+                    proxy.inner(),
+                    &command(&["wifi", "disconnect"])
+                ))?,
                 ForwardOutcome::Unavailable
             ));
             let Command::Wifi {
@@ -282,7 +285,9 @@ fn absent_service_allows_direct_fallback_without_dispatch() -> Result<()> {
             };
             let mut request = crate::actions::connect_ssid_request(options)?;
             request.password = Some("test-secret-already-read-from-stdin".into());
-            let ForwardOutcome::DirectConnect(request) = forward_connect(&proxy, request)? else {
+            let ForwardOutcome::DirectConnect(request) =
+                connection.block_on(forward_connect(proxy.inner(), request))?
+            else {
                 panic!("missing preserved direct-connect request")
             };
             assert_eq!(request.candidate.target.ssid.as_str(), "Example");
@@ -327,8 +332,10 @@ fn incomplete_or_foreign_status_keeps_outcome_unknown() -> Result<()> {
             for (reply, terminal) in replies {
                 let fixture = Fixture::new(Reply::Recoverable)?;
                 *fixture.status.lock().unwrap() = reply;
-                let result =
-                    dispatch_forward(&fixture.proxy()?, &command(&["wifi", "connect", "Example"]));
+                let result = fixture.client.block_on(dispatch_forward(
+                    fixture.proxy()?.inner(),
+                    &command(&["wifi", "connect", "Example"]),
+                ));
                 match terminal {
                     Some("succeeded") => assert!(matches!(result?, ForwardOutcome::Handled)),
                     Some(_) => {
@@ -359,10 +366,13 @@ fn recovery_is_pinned_to_acknowledging_daemon_not_replacement() -> Result<()> {
         || {
             let fixture = Fixture::new(Reply::Success)?;
             let proxy = fixture.proxy()?;
-            let reply = safety::call(&proxy, Method::WifiConnectTarget, "{}")?.unwrap();
+            let reply = fixture
+                .client
+                .block_on(safety::call(proxy.inner(), Method::WifiConnectTarget, "{}"))?
+                .unwrap();
             fixture._server.release_name(DBUS_BUS_NAME)?;
             let replacement_owners = Arc::new(Mutex::new(Vec::new()));
-            let _replacement = Builder::address(fixture._bus.address())?
+            let _replacement = Builder::address(fixture._bus.address())
                 .serve_at(
                     DBUS_OBJECT_PATH,
                     Service {
@@ -371,16 +381,16 @@ fn recovery_is_pinned_to_acknowledging_daemon_not_replacement() -> Result<()> {
                         owners: replacement_owners.clone(),
                         status: Arc::new(Mutex::new(terminal_status().to_string())),
                     },
-                )?
-                .name(DBUS_BUS_NAME)?
+                )
+                .name(DBUS_BUS_NAME)
                 .build()?;
-            let recovered = safety::recover_terminal(
-                &proxy,
+            let recovered = fixture.client.block_on(safety::recover_terminal(
+                proxy.inner(),
                 Method::WifiConnectTarget,
                 Stream::WifiConnect,
                 "connect-example",
                 reply.owner.as_ref(),
-            );
+            ));
             assert!(recovered.is_some());
             assert!(
                 replacement_owners.lock().unwrap().is_empty(),

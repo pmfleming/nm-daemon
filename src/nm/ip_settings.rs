@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 use crate::model::{TargetIpAddress, TargetIpRoute, TargetIpSettings};
 use crate::variant::{
@@ -65,7 +65,7 @@ pub(super) fn set_send_hostname(
 }
 
 fn write_values(
-    values: &mut HashMap<String, OwnedValue>,
+    values: &mut HashMap<String, OwnedVariant>,
     update: &TargetIpSettings,
     replacing: bool,
 ) -> Result<()> {
@@ -89,10 +89,10 @@ fn write_values(
 }
 
 fn write_data<'a, T>(
-    values: &mut HashMap<String, OwnedValue>,
+    values: &mut HashMap<String, OwnedVariant>,
     key: &str,
     entries: &'a [T],
-    encode: impl FnOnce(&'a [T]) -> Result<OwnedValue>,
+    encode: impl FnOnce(&'a [T]) -> Result<OwnedVariant>,
 ) -> Result<()> {
     if !entries.is_empty() {
         values.insert(key.to_string(), encode(entries)?);
@@ -100,7 +100,7 @@ fn write_data<'a, T>(
     Ok(())
 }
 
-fn address_data(addresses: &[TargetIpAddress]) -> Result<Vec<HashMap<String, OwnedValue>>> {
+fn address_data(addresses: &[TargetIpAddress]) -> Result<Vec<HashMap<String, OwnedVariant>>> {
     addresses
         .iter()
         .map(|address| {
@@ -112,7 +112,7 @@ fn address_data(addresses: &[TargetIpAddress]) -> Result<Vec<HashMap<String, Own
         .collect()
 }
 
-fn route_data(routes: &[TargetIpRoute]) -> Result<Vec<HashMap<String, OwnedValue>>> {
+fn route_data(routes: &[TargetIpRoute]) -> Result<Vec<HashMap<String, OwnedVariant>>> {
     routes
         .iter()
         .map(|route| {

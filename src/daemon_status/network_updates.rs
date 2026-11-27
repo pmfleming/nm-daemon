@@ -206,11 +206,10 @@ mod tests {
     async fn real_dbus_emission_preserves_subscription_cursor_and_replacement_baseline() {
         use futures::StreamExt;
         use zbus::{MessageStream, connection::Builder, object_server::SignalEmitter};
-        let (server, client) = tokio::net::UnixStream::pair().unwrap();
+        let (server, client) = std::os::unix::net::UnixStream::pair().unwrap();
         let (server, client) = tokio::try_join!(
             Builder::unix_stream(server)
                 .server(zbus::Guid::generate())
-                .unwrap()
                 .p2p()
                 .build(),
             Builder::unix_stream(client).p2p().build(),

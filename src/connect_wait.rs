@@ -2,7 +2,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::connect_cancel::check_cancelled_and_abort;
 use crate::connect_error::{connect_failure, target_appears_to_need_secret};
@@ -432,7 +432,7 @@ mod tests {
     use crate::generated::ACTIVATION_FAILURE_GRACE as GRACE;
     use crate::model::{Security, example_connect_target};
     use crate::nm::WifiActivationStatus;
-    use zvariant::OwnedObjectPath;
+    use zbus::OwnedObjectPath;
 
     fn status(state: u32, reason: u32) -> WifiActivationStatus {
         WifiActivationStatus {

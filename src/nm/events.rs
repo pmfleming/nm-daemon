@@ -3,9 +3,11 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use zbus::MatchRule;
-use zbus::blocking::{Connection, MessageIterator};
+use futures::StreamExt;
 use zbus::message::Type;
+use zbus::{MatchRule, MessageStream};
+
+use crate::sync_dbus::Connection;
 
 use crate::generated::NETWORKMANAGER_EVENT_RETRY_DELAY;
 
@@ -59,21 +61,24 @@ impl NetworkEvents {
     pub(super) fn start(connection: Connection, destination: String) -> Arc<Self> {
         let events = Arc::new(Self::default());
         let monitor_events = Arc::clone(&events);
-        if let Err(error) = std::thread::Builder::new()
-            .name("nm-events".to_string())
-            .spawn(move || monitor_events.monitor(&connection, &destination))
-        {
-            tracing::error!(%error, "failed to spawn NetworkManager event monitor");
-        }
+        // Listeners only update counters and try_send; none of them blocks, so the
+        // monitor runs as a task on the runtime that drives the connection.
+        let runtime = connection.runtime().clone();
+        runtime.spawn(async move {
+            monitor_events
+                .monitor(connection.inner(), &destination)
+                .await
+        });
         events
     }
 
-    fn monitor(&self, connection: &Connection, destination: &str) {
+    async fn monitor(&self, connection: &zbus::Connection, destination: &str) {
         loop {
-            if let Err(error) = monitor_signals(connection, destination, self) {
+            // The stream also ends once the connection closes; retry like an error.
+            if let Err(error) = monitor_signals(connection, destination, self).await {
                 tracing::warn!(error = %crate::error::err_chain(&error), "NetworkManager event monitor interrupted; retrying");
             }
-            std::thread::sleep(NETWORKMANAGER_EVENT_RETRY_DELAY);
+            tokio::time::sleep(NETWORKMANAGER_EVENT_RETRY_DELAY).await;
         }
     }
 
@@ -146,20 +151,22 @@ impl NetworkEvents {
     }
 }
 
-fn monitor_signals(
-    connection: &Connection,
+async fn monitor_signals(
+    connection: &zbus::Connection,
     destination: &str,
     events: &NetworkEvents,
 ) -> Result<()> {
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
         .sender(destination)
-        .context("match NetworkManager signal sender")?
-        .build();
-    let mut messages = MessageIterator::for_match_rule(rule, connection, Some(64))
-        .context("subscribe to NetworkManager signals")?;
+        .build()
+        .context("match NetworkManager signal sender")?;
+    let mut messages =
+        MessageStream::for_match_rule(rule, connection, std::num::NonZeroUsize::new(64))
+            .await
+            .context("subscribe to NetworkManager signals")?;
     events.notify();
-    for message in &mut messages {
+    while let Some(message) = messages.next().await {
         let message = message.context("receive NetworkManager signal")?;
         if let Some(signal) = health_signal(&message) {
             events.notify_health(signal);
@@ -229,7 +236,7 @@ mod tests {
                 None,
             ),
         ] {
-            let builder = zbus::Message::signal("/object/1", interface, member)?.sender(":1.2")?;
+            let builder = zbus::Message::signal("/object/1", interface, member).sender(":1.2");
             let message = match previous {
                 Some(previous) => builder.build(&(120_u32, previous, 17_u32))?,
                 None => builder.build(&(120_u32, 17_u32))?,
@@ -242,13 +249,13 @@ mod tests {
                 (":1.2", "/object/1")
             );
             for message in [
-                zbus::Message::signal("/object/1", interface, member)?
-                    .sender(":1.2")?
+                zbus::Message::signal("/object/1", interface, member)
+                    .sender(":1.2")
                     .build(&"bad body")?,
-                zbus::Message::signal("/object/1", interface, "Other")?
-                    .sender(":1.2")?
+                zbus::Message::signal("/object/1", interface, "Other")
+                    .sender(":1.2")
                     .build(&(120_u32, 17_u32))?,
-                zbus::Message::signal("/object/1", interface, member)?.build(&(120_u32, 17_u32))?,
+                zbus::Message::signal("/object/1", interface, member).build(&(120_u32, 17_u32))?,
             ] {
                 assert!(health_signal(&message).is_none());
             }

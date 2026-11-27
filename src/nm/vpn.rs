@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use super::{
     ACTIVE_CONNECTION_IFACE, DEVICE_IFACE, HealthSubject, Nm,

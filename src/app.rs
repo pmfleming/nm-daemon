@@ -50,7 +50,11 @@ fn try_forward(command: &Command, direct: bool) -> Result<bool> {
     if direct || std::env::var_os("NM_DAEMON_DIRECT").is_some() {
         return Ok(false);
     }
-    match crate::daemon_forward::try_forward_command(command)? {
+    // This runs on the blocking command thread: stdin is read and stdout
+    // written synchronously while the session connection runs on the runtime.
+    let forwarded = tokio::runtime::Handle::current()
+        .block_on(crate::daemon_forward::try_forward_command(command));
+    match forwarded? {
         crate::daemon_forward::ForwardOutcome::Handled => Ok(true),
         crate::daemon_forward::ForwardOutcome::DirectConnect(request) => {
             with_nm(|nm| actions::print_connect_attempt(nm, *request))?;

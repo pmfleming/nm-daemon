@@ -4,11 +4,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::sync_dbus::Proxy;
 use anyhow::{Context, Result};
 use serde_json::Value;
-use zbus::blocking::Proxy;
 use zbus::object_server::SignalEmitter;
-use zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 use super::TestPeer;
 use crate::command::{CommandFailure, CommandOutput, CommandRequest, CommandRunner};
@@ -156,7 +156,6 @@ impl FakeNm {
             destination,
             Arc::new(crate::nl80211::UnavailableWirelessTelemetry),
         )?;
-        drop(server);
         Ok(Self { nm, state, peer })
     }
 
@@ -282,12 +281,12 @@ impl Manager {
         settings: ConnectionSettings,
         device: OwnedObjectPath,
         specific: OwnedObjectPath,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> (
         OwnedObjectPath,
         OwnedObjectPath,
-        HashMap<String, OwnedValue>,
+        HashMap<String, OwnedVariant>,
     ) {
         assert_eq!(
             crate::variant::value_string(&options["persist"]).as_deref(),

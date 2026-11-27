@@ -511,12 +511,23 @@ fn concrete_source_details(error: &Error) -> Map<String, Value> {
 }
 
 fn zbus_source_details(error: &zbus::Error) -> Map<String, Value> {
+    if let Some(name) = dbus_error_name(error) {
+        return Map::from_iter([("dbus_error_name".to_string(), json!(name))]);
+    }
     match error {
-        zbus::Error::MethodError(name, _, _) => {
-            Map::from_iter([("dbus_error_name".to_string(), json!(name.as_str()))])
-        }
         zbus::Error::InputOutput(error) => io_source_details(error),
         _ => Map::from_iter([("dbus_error_kind".to_string(), json!(format!("{error:?}")))]),
+    }
+}
+
+/// The name of a D-Bus error reply. zbus 6 reports the names that `fdo::Error`
+/// defines (AccessDenied, ServiceUnknown, UnknownObject, ...) as `Error::FDO`;
+/// every other domain, NetworkManager's included, still as `MethodError`.
+fn dbus_error_name(error: &zbus::Error) -> Option<String> {
+    match error {
+        zbus::Error::MethodError(name, _, _) => Some(name.to_string()),
+        zbus::Error::FDO(error) => Some(zbus::DBusError::name(error.as_ref()).to_string()),
+        _ => None,
     }
 }
 
@@ -542,10 +553,16 @@ fn json_source_details(error: &serde_json::Error) -> Map<String, Value> {
 
 fn zbus_error_code(error: &zbus::Error, operation: ErrorOperation) -> ErrorCode {
     match error {
-        zbus::Error::MethodError(name, _, _) if dbus_name_is_authorization(name.as_str()) => {
+        _ if dbus_error_name(error)
+            .as_deref()
+            .is_some_and(dbus_name_is_authorization) =>
+        {
             ErrorCode::AuthorizationRequired
         }
-        zbus::Error::MethodError(name, _, _) if dbus_name_is_not_found(name.as_str()) => {
+        _ if dbus_error_name(error)
+            .as_deref()
+            .is_some_and(dbus_name_is_not_found) =>
+        {
             ErrorCode::NotFound
         }
         zbus::Error::InputOutput(error) if error.kind() == io::ErrorKind::TimedOut => {
@@ -641,6 +658,38 @@ mod tests {
             if operation == ErrorOperation::ParseRequest {
                 assert_eq!(report.details["field"], "target");
             }
+        }
+    }
+
+    #[test]
+    fn fdo_named_error_replies_keep_their_dbus_classification() {
+        // zbus 6 delivers these replies as Error::FDO instead of MethodError.
+        use zbus::fdo::Error as Fdo;
+        for (error, code, name) in [
+            (
+                Fdo::AccessDenied("denied".into()),
+                ErrorCode::AuthorizationRequired,
+                "org.freedesktop.DBus.Error.AccessDenied",
+            ),
+            (
+                Fdo::ServiceUnknown("absent".into()),
+                ErrorCode::NotFound,
+                "org.freedesktop.DBus.Error.ServiceUnknown",
+            ),
+            (
+                Fdo::UnknownObject("gone".into()),
+                ErrorCode::NotFound,
+                "org.freedesktop.DBus.Error.UnknownObject",
+            ),
+        ] {
+            let error = zbus::Error::FDO(Box::new(error));
+            let report = ErrorReport::from_error(
+                &ensure_domain(ErrorOperation::Status, error.into()),
+                ErrorOperation::Unknown,
+            );
+            assert_eq!(report.code, code, "{name}");
+            assert_eq!(report.source, ErrorSource::Dbus);
+            assert_eq!(report.details["dbus_error_name"], name);
         }
     }
 }

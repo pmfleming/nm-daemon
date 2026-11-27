@@ -3,7 +3,7 @@ use std::collections::HashMap;
 mod profile;
 
 use anyhow::Result;
-use zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 use crate::auth::{WifiAuthentication, WifiPasswordFormat};
 use crate::error::{DomainError, ErrorOperation};
@@ -292,14 +292,14 @@ fn enterprise_wifi_connection_settings_with_key_mgmt(
     ]))
 }
 
-fn key_management_section(key_mgmt: &str) -> Result<HashMap<String, OwnedValue>> {
+fn key_management_section(key_mgmt: &str) -> Result<HashMap<String, OwnedVariant>> {
     value_map([("key-mgmt", key_mgmt.into())])
 }
 
 fn enterprise_dot1x_section(
     enterprise: &EnterpriseAuth,
     password: Option<&str>,
-) -> Result<HashMap<String, OwnedValue>> {
+) -> Result<HashMap<String, OwnedVariant>> {
     super::profile_policy::validate_peaplabel(
         enterprise.phase1_peaplabel.as_deref(),
         ErrorOperation::Connect,
@@ -343,7 +343,7 @@ fn enterprise_eap_methods(enterprise: &EnterpriseAuth) -> Vec<String> {
 }
 
 fn insert_enterprise_certificate_settings(
-    dot1x: &mut HashMap<String, OwnedValue>,
+    dot1x: &mut HashMap<String, OwnedVariant>,
     enterprise: &EnterpriseAuth,
 ) -> Result<()> {
     if !enterprise.altsubject_matches.is_empty() {
@@ -382,7 +382,7 @@ fn insert_enterprise_certificate_settings(
 }
 
 fn insert_enterprise_flag_settings(
-    dot1x: &mut HashMap<String, OwnedValue>,
+    dot1x: &mut HashMap<String, OwnedVariant>,
     enterprise: &EnterpriseAuth,
 ) -> Result<()> {
     for (key, requested) in [
@@ -460,11 +460,11 @@ fn base_wifi_connection_settings(
     ]))
 }
 
-fn base_connection_section(ssid: &str) -> Result<HashMap<String, OwnedValue>> {
+fn base_connection_section(ssid: &str) -> Result<HashMap<String, OwnedVariant>> {
     value_map([("id", ssid.into()), ("type", "802-11-wireless".into())])
 }
 
-fn base_wireless_section(ssid_bytes: &[u8], hidden: bool) -> Result<HashMap<String, OwnedValue>> {
+fn base_wireless_section(ssid_bytes: &[u8], hidden: bool) -> Result<HashMap<String, OwnedVariant>> {
     value_map([
         ("ssid", ssid_bytes.into()),
         ("mode", "infrastructure".into()),
@@ -472,11 +472,11 @@ fn base_wireless_section(ssid_bytes: &[u8], hidden: bool) -> Result<HashMap<Stri
     ])
 }
 
-fn automatic_ip_section() -> Result<HashMap<String, OwnedValue>> {
+fn automatic_ip_section() -> Result<HashMap<String, OwnedVariant>> {
     value_map([("method", "auto".into())])
 }
 
-fn security_connection_settings(section: HashMap<String, OwnedValue>) -> ConnectionSettings {
+fn security_connection_settings(section: HashMap<String, OwnedVariant>) -> ConnectionSettings {
     ConnectionSettings::from([("802-11-wireless-security".to_string(), section)])
 }
 
@@ -496,7 +496,7 @@ fn normalized_key_mgmt(value: &str) -> String {
 fn wireless_security_section(
     key_mgmt: &str,
     password: &str,
-) -> Result<HashMap<String, OwnedValue>> {
+) -> Result<HashMap<String, OwnedVariant>> {
     value_map([
         ("key-mgmt", key_mgmt.into()),
         ("psk", password.into()),
@@ -507,7 +507,7 @@ fn wireless_security_section(
 fn wep_security_section(
     password: &str,
     wep_key_type: WepKeyType,
-) -> Result<HashMap<String, OwnedValue>> {
+) -> Result<HashMap<String, OwnedVariant>> {
     WifiPasswordFormat::Wep(wep_key_type).validate(
         password,
         ErrorOperation::Connect,
@@ -522,7 +522,7 @@ fn wep_security_section(
 }
 
 fn insert_required_string(
-    settings: &mut HashMap<String, OwnedValue>,
+    settings: &mut HashMap<String, OwnedVariant>,
     key: &str,
     value: Option<&str>,
 ) -> Result<()> {

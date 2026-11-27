@@ -4,8 +4,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
+use crate::sync_dbus::{Connection, connection::Builder};
 use anyhow::{Context, Result};
-use zbus::blocking::{Connection, connection::Builder};
 
 pub(crate) struct TestBus {
     daemon: Option<Child>,
@@ -74,7 +74,7 @@ impl TestBus {
     }
 
     pub(crate) fn connect(&self) -> Result<Connection> {
-        Ok(Builder::address(self.address())?.build()?)
+        Ok(Builder::address(self.address()).build()?)
     }
 }
 

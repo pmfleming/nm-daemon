@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use super::mdns_policy;
 use crate::command::SystemCommandRunner;
@@ -119,8 +119,8 @@ impl Saved {
         &self,
         settings: ConnectionSettings,
         flags: u32,
-        args: std::collections::HashMap<String, zvariant::OwnedValue>,
-    ) -> std::collections::HashMap<String, zvariant::OwnedValue> {
+        args: std::collections::HashMap<String, zbus::OwnedVariant>,
+    ) -> std::collections::HashMap<String, zbus::OwnedVariant> {
         let mut state = self.0.lock().unwrap();
         assert_eq!(flags, 1);
         assert_eq!(u64::try_from(&args["version-id"]).unwrap(), state.version);

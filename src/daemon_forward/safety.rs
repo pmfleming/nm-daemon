@@ -1,7 +1,11 @@
 //! A failed wait is not evidence that an effect was never dispatched.
+use std::io;
+
 use anyhow::Result;
+use futures::StreamExt;
 use serde_json::{Value, json};
-use zbus::{blocking::Proxy, names::OwnedUniqueName};
+use zbus::message::Type;
+use zbus::{Message, MessageStream, Proxy, names::OwnedUniqueName};
 
 use super::parse_response;
 use crate::error::{DomainError, ErrorCode, ErrorSource};
@@ -14,9 +18,9 @@ pub(super) struct Reply {
 
 /// None is reserved for a broker-authenticated pre-dispatch failure. Never
 /// infer safety from timeout text, a preflight owner lookup, or a daemon error.
-pub(super) fn call(proxy: &Proxy<'_>, method: Method, params: &str) -> Result<Option<Reply>> {
-    match proxy.call_method("Call", &(method.as_str(), params)) {
-        Ok(message) => Ok(Some(Reply {
+pub(super) async fn call(proxy: &Proxy<'_>, method: Method, params: &str) -> Result<Option<Reply>> {
+    match call_keeping_error_reply(proxy, &(method.as_str(), params)).await {
+        Ok(message) if message.message_type() == Type::MethodReturn => Ok(Some(Reply {
             body: message
                 .body()
                 .deserialize::<String>()
@@ -26,19 +30,66 @@ pub(super) fn call(proxy: &Proxy<'_>, method: Method, params: &str) -> Result<Op
                 .sender()
                 .map(|owner| owner.to_owned().into()),
         })),
-        Err(error) if not_dispatched(&error) => {
+        Ok(error) if not_dispatched(&error) => {
             tracing::debug!(%method, "session bus could not dispatch daemon call; direct fallback is safe");
             Ok(None)
         }
+        Ok(error) => Err(unknown(method, None, zbus::Error::from(error).into())),
         Err(error) => Err(unknown(method, None, error.into())),
     }
 }
 
-fn not_dispatched(error: &zbus::Error) -> bool {
-    matches!(error, zbus::Error::MethodError(name, _, reply)
-        if reply.header().sender().is_some_and(|sender| sender.as_str() == "org.freedesktop.DBus")
-            && matches!(name.as_str(),
-                "org.freedesktop.DBus.Error.ServiceUnknown" | "org.freedesktop.DBus.Error.NameHasNoOwner"))
+/// `Proxy::call_method`, except that an error reply comes back as the message.
+/// zbus 6 turns a reply named by `fdo::Error` (ServiceUnknown, NameHasNoOwner)
+/// into `Error::FDO`, which no longer carries the sender `not_dispatched` checks.
+/// The connection's method timeout still applies, as it does to `call_method`.
+async fn call_keeping_error_reply<B>(proxy: &Proxy<'_>, body: &B) -> zbus::Result<Message>
+where
+    B: serde::Serialize + zbus::DynamicType,
+{
+    let connection = proxy.connection();
+    let mut call = Message::method_call(proxy.path(), "Call")
+        .destination(proxy.destination())
+        .interface(proxy.interface());
+    if let Some(sender) = connection.unique_name() {
+        call = call.sender(sender);
+    }
+    let call = call.build(body)?;
+    let serial = call.primary_header().serial_num();
+    // Subscribed before sending, so the reply cannot arrive unobserved.
+    let mut messages = MessageStream::from(connection);
+    connection.send(&call).await?;
+    let reply = async {
+        while let Some(message) = messages.next().await {
+            let message = message?;
+            if matches!(message.message_type(), Type::MethodReturn | Type::Error)
+                && message.header().reply_serial() == Some(serial)
+            {
+                return Ok(message);
+            }
+        }
+        Err(io::Error::new(io::ErrorKind::BrokenPipe, "socket closed").into())
+    };
+    match connection.method_timeout() {
+        Some(timeout) => tokio::time::timeout(timeout, reply)
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "timed out"))?,
+        None => reply.await,
+    }
+}
+
+fn not_dispatched(reply: &Message) -> bool {
+    let header = reply.header();
+    header
+        .sender()
+        .is_some_and(|sender| sender.as_str() == "org.freedesktop.DBus")
+        && header.error_name().is_some_and(|name| {
+            matches!(
+                name.as_str(),
+                "org.freedesktop.DBus.Error.ServiceUnknown"
+                    | "org.freedesktop.DBus.Error.NameHasNoOwner"
+            )
+        })
 }
 
 pub(super) fn unknown(
@@ -64,7 +115,7 @@ pub(super) fn unknown(
 /// Wi-Fi connect retains terminal results. Read once on the original caller's
 /// connection, pinned to the daemon that acknowledged the operation. A new
 /// daemon can reuse request IDs, so the well-known destination is unsafe here.
-pub(super) fn recover_terminal(
+pub(super) async fn recover_terminal(
     proxy: &Proxy<'_>,
     method: Method,
     stream: Stream,
@@ -81,10 +132,12 @@ pub(super) fn recover_terminal(
         DBUS_OBJECT_PATH,
         DBUS_INTERFACE,
     )
+    .await
     .ok()?;
     let params = json!({ "request_id": request_id }).to_string();
     let response: String = recovery
         .call("Call", &(Method::OperationStatus.as_str(), params))
+        .await
         .ok()?;
     let response = parse_response(&response).ok()?;
     let status = response.pointer("/data/result")?;

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use super::{DEVICE_IFACE, Nm, recover_lock};
 use crate::error::{DomainError, ErrorOperation};

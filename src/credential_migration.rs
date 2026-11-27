@@ -4,8 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, Result};
 use serde::Serialize;
-use zbus::blocking::{Connection, Proxy};
-use zvariant::OwnedObjectPath;
+use zbus::{Connection, OwnedObjectPath, Proxy};
 
 use crate::network_credentials::flag_inventory;
 use crate::variant::{ConnectionSettings, setting, setting_strings};
@@ -64,24 +63,25 @@ struct LegacyItem {
     matched_profiles: Vec<String>,
 }
 
-pub fn run() -> Result<()> {
-    let inventory = inventory()?;
+pub async fn run() -> Result<()> {
+    let inventory = inventory().await?;
     println!("{}", serde_json::to_string_pretty(&inventory)?);
     Ok(())
 }
 
 /// Destructive opt-in: the caller explicitly accepts losing this credential.
 /// This is not migration and does not claim an NM replacement exists.
-pub fn discard_legacy(item: &str, uuid: &str, setting: &str, key: &str) -> Result<()> {
-    let connection = zbus::blocking::connection::Builder::session()?
+pub async fn discard_legacy(item: &str, uuid: &str, setting: &str, key: &str) -> Result<()> {
+    let connection = zbus::connection::Builder::session()
         .method_timeout(std::time::Duration::from_secs(5))
-        .build()?;
-    discard_on(&connection, item, uuid, setting, key)?;
+        .build()
+        .await?;
+    discard_on(&connection, item, uuid, setting, key).await?;
     println!("Deleted one verified nm-daemon credential; no password was read or copied.");
     Ok(())
 }
 
-fn discard_on(
+async fn discard_on(
     connection: &Connection,
     path: &str,
     uuid: &str,
@@ -92,53 +92,56 @@ fn discard_on(
         !uuid.is_empty() && !setting.is_empty() && !key.is_empty(),
         "exact item identity is required"
     );
-    let bus = zbus::blocking::fdo::DBusProxy::new(connection)?;
-    let owner = bus.get_name_owner(SECRET.try_into()?)?.to_string();
+    let bus = zbus::fdo::DBusProxy::new(connection).await?;
+    let owner = bus.get_name_owner(SECRET.try_into()?).await?.to_string();
     let service = Proxy::new(
         connection,
         owner.as_str(),
         "/org/freedesktop/secrets",
         "org.freedesktop.Secret.Service",
-    )?;
+    )
+    .await?;
     let expected = HashMap::from([
         ("application", "nm-daemon"),
         ("uuid", uuid),
         ("setting", setting),
         ("key", key),
     ]);
-    let search = || -> Result<(Vec<OwnedObjectPath>, Vec<OwnedObjectPath>)> {
+    let search = async || -> Result<(Vec<OwnedObjectPath>, Vec<OwnedObjectPath>)> {
         service
             .call("SearchItems", &(&expected,))
+            .await
             .map_err(|_| anyhow::anyhow!("legacy metadata search failed"))
     };
-    let (unlocked, locked) = search()?;
+    let (unlocked, locked) = search().await?;
     anyhow::ensure!(
         unlocked.iter().any(|p| p.as_str() == path) && !locked.iter().any(|p| p.as_str() == path),
         "exact item is absent or locked; no deletion attempted"
     );
-    let item = zbus::blocking::proxy::Builder::<Proxy>::new(connection)
-        .destination(owner.as_str())?
-        .path(path)?
-        .interface("org.freedesktop.Secret.Item")?
+    let item = zbus::proxy::Builder::<Proxy>::new(connection)
+        .destination(owner.as_str())
+        .path(path)
+        .interface("org.freedesktop.Secret.Item")
         .cache_properties(zbus::proxy::CacheProperties::No)
-        .build()?;
-    let snapshot = checked_item(&item, &expected)?;
+        .build()
+        .await?;
+    let snapshot = checked_item(&item, &expected).await?;
     anyhow::ensure!(
-        checked_item(&item, &expected)? == snapshot
-            && bus.get_name_owner(SECRET.try_into()?)?.as_str() == owner,
+        checked_item(&item, &expected).await? == snapshot
+            && bus.get_name_owner(SECRET.try_into()?).await?.as_str() == owner,
         "item/provider changed; no deletion attempted"
     );
-    let prompt: OwnedObjectPath = item.call("Delete", &()).map_err(|_| {
+    let prompt: OwnedObjectPath = item.call("Delete", &()).await.map_err(|_| {
         anyhow::anyhow!("item deletion not acknowledged; re-inventory before retrying")
     })?;
     anyhow::ensure!(
         prompt.as_str() == "/",
         "deletion requires a provider prompt; completion unconfirmed, no prompt presented or dismissed"
     );
-    let (unlocked, locked) = search()?;
+    let (unlocked, locked) = search().await?;
     anyhow::ensure!(
         !unlocked.iter().chain(&locked).any(|p| p.as_str() == path)
-            && bus.get_name_owner(SECRET.try_into()?)?.as_str() == owner,
+            && bus.get_name_owner(SECRET.try_into()?).await?.as_str() == owner,
         "deletion outcome unconfirmed; re-inventory before retrying"
     );
     Ok(())
@@ -146,11 +149,11 @@ fn discard_on(
 
 /// The entire metadata snapshot must remain stable, not only the four identity
 /// attributes. The caller's uncached, owner-pinned proxy must be used for both reads.
-fn checked_item(
+async fn checked_item(
     item: &Proxy<'_>,
     expected: &HashMap<&str, &str>,
 ) -> Result<(HashMap<String, String>, u64)> {
-    let attributes: HashMap<String, String> = item.get_property("Attributes")?;
+    let attributes: HashMap<String, String> = item.get_property("Attributes").await?;
     anyhow::ensure!(
         expected
             .iter()
@@ -158,34 +161,38 @@ fn checked_item(
         "item ownership/identity mismatch; no deletion attempted"
     );
     anyhow::ensure!(
-        !item.get_property::<bool>("Locked")?,
+        !item.get_property::<bool>("Locked").await?,
         "item is locked; no deletion attempted"
     );
-    Ok((attributes, item.get_property("Modified")?))
+    Ok((attributes, item.get_property("Modified").await?))
 }
 
-fn inventory() -> Result<Inventory> {
-    let connection = Connection::system().context("connect to NetworkManager bus")?;
-    let bus = zbus::blocking::fdo::DBusProxy::new(&connection)?;
-    let owner = bus.get_name_owner(NM.try_into()?)?.to_string();
+async fn inventory() -> Result<Inventory> {
+    let connection = Connection::system()
+        .await
+        .context("connect to NetworkManager bus")?;
+    let bus = zbus::fdo::DBusProxy::new(&connection).await?;
+    let owner = bus.get_name_owner(NM.try_into()?).await?.to_string();
     let root = Proxy::new(
         &connection,
         owner.as_str(),
         "/org/freedesktop/NetworkManager",
         NM,
-    )?;
-    let version = root.get_property("Version")?;
+    )
+    .await?;
+    let version = root.get_property("Version").await?;
     let settings = Proxy::new(
         &connection,
         owner.as_str(),
         "/org/freedesktop/NetworkManager/Settings",
         "org.freedesktop.NetworkManager.Settings",
-    )?;
-    let paths: Vec<OwnedObjectPath> = settings.call("ListConnections", &())?;
+    )
+    .await?;
+    let paths: Vec<OwnedObjectPath> = settings.call("ListConnections", &()).await?;
     let mut profiles = Vec::new();
     for path in paths {
-        let profile = Proxy::new(&connection, owner.as_str(), path.as_str(), PROFILE)?;
-        let settings: ConnectionSettings = profile.call("GetSettings", &())?;
+        let profile = Proxy::new(&connection, owner.as_str(), path.as_str(), PROFILE).await?;
+        let settings: ConnectionSettings = profile.call("GetSettings", &()).await?;
         let metadata = settings
             .get("connection")
             .context("profile has no identity")?;
@@ -199,9 +206,9 @@ fn inventory() -> Result<Inventory> {
             name: text("id"),
             kind: text("type"),
             path: path.to_string(),
-            filename: profile.get_property("Filename")?,
-            unsaved: profile.get_property("Unsaved")?,
-            version: profile.get_property("VersionId")?,
+            filename: profile.get_property("Filename").await?,
+            unsaved: profile.get_property("Unsaved").await?,
+            version: profile.get_property("VersionId").await?,
             permissions: setting_strings(metadata, "permissions"),
             autoconnect: setting(metadata, "autoconnect").unwrap_or(true),
             secret_flags: flag_inventory(&settings)?,
@@ -209,14 +216,16 @@ fn inventory() -> Result<Inventory> {
         });
     }
     profiles.sort_by(|a, b| a.uuid.cmp(&b.uuid));
-    let legacy = legacy_inventory(&mut profiles).unwrap_or_else(|_| Legacy {
-        error: Some(
-            "Legacy metadata unavailable; inventory is incomplete (no unlock attempted)".into(),
-        ),
-        ..Default::default()
-    });
+    let legacy = legacy_inventory(&mut profiles)
+        .await
+        .unwrap_or_else(|_| Legacy {
+            error: Some(
+                "Legacy metadata unavailable; inventory is incomplete (no unlock attempted)".into(),
+            ),
+            ..Default::default()
+        });
     anyhow::ensure!(
-        bus.get_name_owner(NM.try_into()?)?.as_str() == owner,
+        bus.get_name_owner(NM.try_into()?).await?.as_str() == owner,
         "NetworkManager changed during inventory; retry"
     );
     Ok(Inventory {
@@ -229,38 +238,41 @@ fn inventory() -> Result<Inventory> {
     })
 }
 
-fn legacy_inventory(profiles: &mut [Profile]) -> Result<Legacy> {
-    let connection = zbus::blocking::connection::Builder::session()?
+async fn legacy_inventory(profiles: &mut [Profile]) -> Result<Legacy> {
+    let connection = zbus::connection::Builder::session()
         .method_timeout(std::time::Duration::from_secs(5))
-        .build()?;
-    legacy_inventory_on(&connection, profiles)
+        .build()
+        .await?;
+    legacy_inventory_on(&connection, profiles).await
 }
 
-fn legacy_inventory_on(connection: &Connection, profiles: &mut [Profile]) -> Result<Legacy> {
-    let bus = zbus::blocking::fdo::DBusProxy::new(connection)?;
+async fn legacy_inventory_on(connection: &Connection, profiles: &mut [Profile]) -> Result<Legacy> {
+    let bus = zbus::fdo::DBusProxy::new(connection).await?;
     // Do not activate an absent provider during inventory.
-    let owner = bus.get_name_owner(SECRET.try_into()?)?.to_string();
+    let owner = bus.get_name_owner(SECRET.try_into()?).await?.to_string();
     let service = Proxy::new(
         connection,
         owner.as_str(),
         "/org/freedesktop/secrets",
         "org.freedesktop.Secret.Service",
-    )?;
-    let search = |uuid: Option<&str>| -> Result<(Vec<OwnedObjectPath>, Vec<OwnedObjectPath>)> {
-        let mut attributes = HashMap::from([("application", "nm-daemon")]);
-        if let Some(uuid) = uuid {
-            attributes.insert("uuid", uuid);
-        }
-        Ok(service.call("SearchItems", &(attributes,))?)
-    };
-    let (unlocked, locked) = search(None)?;
+    )
+    .await?;
+    let search =
+        async |uuid: Option<&str>| -> Result<(Vec<OwnedObjectPath>, Vec<OwnedObjectPath>)> {
+            let mut attributes = HashMap::from([("application", "nm-daemon")]);
+            if let Some(uuid) = uuid {
+                attributes.insert("uuid", uuid);
+            }
+            Ok(service.call("SearchItems", &(attributes,)).await?)
+        };
+    let (unlocked, locked) = search(None).await?;
     let mut items = HashMap::new();
     for (path, locked) in unlocked
         .into_iter()
         .map(|p| (p, false))
         .chain(locked.into_iter().map(|p| (p, true)))
     {
-        let item = legacy_item(connection, &owner, &path, locked)?;
+        let item = legacy_item(connection, &owner, &path, locked).await?;
         anyhow::ensure!(
             items.insert(path, item).is_none(),
             "duplicate legacy item identity"
@@ -268,7 +280,7 @@ fn legacy_inventory_on(connection: &Connection, profiles: &mut [Profile]) -> Res
     }
     let mut associations = Vec::with_capacity(profiles.len());
     for profile in profiles.iter() {
-        let (unlocked, locked) = search(Some(&profile.uuid))?;
+        let (unlocked, locked) = search(Some(&profile.uuid)).await?;
         let mut paths = Vec::new();
         for path in unlocked.into_iter().chain(locked) {
             let item = items
@@ -281,7 +293,7 @@ fn legacy_inventory_on(connection: &Connection, profiles: &mut [Profile]) -> Res
         associations.push(paths);
     }
     anyhow::ensure!(
-        bus.get_name_owner(SECRET.try_into()?)?.as_str() == owner,
+        bus.get_name_owner(SECRET.try_into()?).await?.as_str() == owner,
         "provider replaced"
     );
     // Publish only after every query and the owner fence succeeds. Otherwise the
@@ -298,7 +310,7 @@ fn legacy_inventory_on(connection: &Connection, profiles: &mut [Profile]) -> Res
     })
 }
 
-fn legacy_item(
+async fn legacy_item(
     connection: &Connection,
     owner: &str,
     path: &OwnedObjectPath,
@@ -309,8 +321,9 @@ fn legacy_item(
         owner,
         path.as_str(),
         "org.freedesktop.Secret.Item",
-    )?;
-    let attributes: HashMap<String, String> = item.get_property("Attributes")?;
+    )
+    .await?;
+    let attributes: HashMap<String, String> = item.get_property("Attributes").await?;
     Ok(LegacyItem {
         path: path.to_string(),
         locked,

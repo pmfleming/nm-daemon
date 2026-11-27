@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use serde::Serialize;
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use super::inventory::{active_connection_state_name, device_state_name};
 use super::{

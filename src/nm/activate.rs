@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use super::settings::profile_secrets::{known_secret_keys, secret_flags_key};
 use super::wifi_settings::{
@@ -198,7 +198,7 @@ impl Nm {
             let (profile_path, active_path, _result): (
                 OwnedObjectPath,
                 OwnedObjectPath,
-                std::collections::HashMap<String, zvariant::OwnedValue>,
+                std::collections::HashMap<String, zbus::OwnedVariant>,
             ) = nm
                 .call(
                     "AddAndActivateConnection2",

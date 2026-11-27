@@ -4,7 +4,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::command::SystemCommandRunner;
 use crate::error::{ErrorCode, ErrorOperation, ErrorReport};

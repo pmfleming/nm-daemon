@@ -244,7 +244,7 @@ impl DaemonRuntime {
         Ok(runtime)
     }
 
-    pub(crate) fn network_manager_connection(&self) -> zbus::blocking::Connection {
+    pub(crate) fn network_manager_connection(&self) -> crate::sync_dbus::Connection {
         self.nm.connection()
     }
 

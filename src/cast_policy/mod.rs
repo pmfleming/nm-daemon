@@ -63,7 +63,7 @@ pub async fn run() -> Result<()> {
 }
 
 async fn system_connection() -> Result<Connection> {
-    Ok(zbus::connection::Builder::system()?
+    Ok(zbus::connection::Builder::system()
         .method_timeout(Duration::from_secs(10))
         .build()
         .await?)
@@ -107,7 +107,7 @@ impl PolicyApi {
         #[zbus(header)] header: zbus::message::Header<'_>,
     ) -> zbus::fdo::Result<()> {
         // zbus's no-argument dispatch otherwise ignores an unexpected body.
-        if header.signature() != &zvariant::Signature::Unit {
+        if header.signature() != &zbus::Signature::Unit {
             return Err(zbus::fdo::Error::InvalidArgs(
                 "Reconcile takes no arguments".into(),
             ));
@@ -133,10 +133,11 @@ async fn serve(nft: PathBuf) -> Result<()> {
     });
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
-        .sender(crate::nm::NM_DEST)?
-        .path_namespace(crate::nm::NM_PATH)?
-        .build();
-    let mut signals = MessageStream::for_match_rule(rule, &conn, Some(32)).await?;
+        .sender(crate::nm::NM_DEST)
+        .path_namespace(crate::nm::NM_PATH)
+        .build()?;
+    let mut signals =
+        MessageStream::for_match_rule(rule, &conn, std::num::NonZeroUsize::new(32)).await?;
     // Drain independently of snapshots/nft so an NM signal burst cannot fill the
     // stream queue while we are waiting for replies on the same connection.
     let changed = Arc::new(Notify::new());

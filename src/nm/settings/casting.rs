@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::error::{DomainError, ErrorOperation};
 use crate::nm::{ACTIVE_CONNECTION_IFACE, ConnectionSettings, DEVICE_IFACE, Nm, owned_value};
@@ -54,7 +54,7 @@ impl Nm {
     }
 
     fn reconcile_cast_firewall(&self) -> Result<()> {
-        zbus::blocking::Proxy::new(
+        crate::sync_dbus::Proxy::new(
             &self.conn,
             crate::cast_policy::DESTINATION,
             crate::cast_policy::PATH,

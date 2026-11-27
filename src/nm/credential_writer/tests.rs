@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 use super::*;
 use crate::network_credentials::{flags_key, set_system_owned, set_text};
@@ -91,8 +91,8 @@ impl Profile {
         &self,
         settings: ConnectionSettings,
         flags: u32,
-        args: HashMap<String, OwnedValue>,
-    ) -> zbus::fdo::Result<HashMap<String, OwnedValue>> {
+        args: HashMap<String, OwnedVariant>,
+    ) -> zbus::fdo::Result<HashMap<String, OwnedVariant>> {
         let mut s = self.0.lock().unwrap();
         s.writes += 1;
         assert!(

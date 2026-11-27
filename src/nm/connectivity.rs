@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use super::{ACTIVE_CONNECTION_IFACE, DEVICE_IFACE, Nm};
 use crate::model::{ConnectivityStatus, PrimaryConnectionIdentity};
@@ -10,15 +10,15 @@ use crate::model::{ConnectivityStatus, PrimaryConnectionIdentity};
 impl Nm {
     /// Read a current verdict, fenced against primary changes and NM restarts.
     pub(crate) fn portal_snapshot(&self) -> Result<(String, ConnectivityStatus)> {
-        let bus = zbus::blocking::fdo::DBusProxy::new(&self.conn)?;
+        let bus = crate::sync_dbus::fdo::DBusProxy::new(&self.conn)?;
         let destination = zbus::names::BusName::try_from(self.service_name.as_str())?;
         let owner = bus.get_name_owner(destination.clone())?.to_string();
         // Ordinary status proxies cache properties asynchronously. A launch
         // fence must perform real reads against this specific NM owner.
-        let root: zbus::blocking::Proxy<'_> = zbus::blocking::proxy::Builder::new(&self.conn)
-            .destination(owner.as_str())?
-            .path(super::NM_PATH)?
-            .interface(super::NM_IFACE)?
+        let root: crate::sync_dbus::Proxy<'_> = crate::sync_dbus::proxy::Builder::new(&self.conn)
+            .destination(owner.as_str())
+            .path(super::NM_PATH)
+            .interface(super::NM_IFACE)
             .cache_properties(zbus::proxy::CacheProperties::No)
             .build()?;
         let before: OwnedObjectPath = root.get_property("PrimaryConnection")?;
@@ -85,7 +85,7 @@ impl Nm {
 
     fn portal_context_from(
         &self,
-        root: &zbus::blocking::Proxy<'_>,
+        root: &crate::sync_dbus::Proxy<'_>,
         status: ConnectivityStatus,
     ) -> ConnectivityStatus {
         status.with_portal_context(
@@ -100,7 +100,7 @@ impl Nm {
 
     fn primary_connection_identity(
         &self,
-        root: &zbus::blocking::Proxy<'_>,
+        root: &crate::sync_dbus::Proxy<'_>,
     ) -> Option<PrimaryConnectionIdentity> {
         let path = root
             .get_property::<OwnedObjectPath>("PrimaryConnection")

@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use anyhow::{Context, Result, ensure};
+use zbus::OwnedObjectPath;
 use zbus::{Connection, Proxy, proxy::CacheProperties};
-use zvariant::OwnedObjectPath;
 
 use crate::nm::{
     ACTIVE_CONNECTION_IFACE, ConnectionSettings, DEVICE_IFACE, NM_DEST, NM_DEVICE_STATE_ACTIVATED,
@@ -36,9 +36,9 @@ async fn proxy<'a>(
 ) -> Result<Proxy<'a>> {
     // A policy snapshot must not use zbus's asynchronously updated property cache.
     Ok(zbus::proxy::Builder::new(conn)
-        .destination(destination)?
-        .path(path)?
-        .interface(interface)?
+        .destination(destination)
+        .path(path)
+        .interface(interface)
         .cache_properties(CacheProperties::No)
         .build()
         .await?)

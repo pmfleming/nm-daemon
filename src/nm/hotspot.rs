@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 use super::inventory::device_state_name;
 use super::{
@@ -274,7 +274,7 @@ impl Nm {
         let (profile_path, active_path, _result): (
             OwnedObjectPath,
             OwnedObjectPath,
-            HashMap<String, OwnedValue>,
+            HashMap<String, OwnedVariant>,
         ) = self
             .root_proxy()
             .call(

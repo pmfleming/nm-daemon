@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 use super::ConnectionSettings;
 use crate::error::{DomainError, ErrorOperation};
@@ -22,7 +22,7 @@ pub(super) fn validate_peaplabel(value: Option<&str>, operation: ErrorOperation)
 /// NM's certificate/key properties use `ay`, not D-Bus strings. URI references
 /// are NUL-terminated; embedded NULs must not silently truncate the trust path.
 pub(super) fn set_certificate_reference(
-    section: &mut HashMap<String, OwnedValue>,
+    section: &mut HashMap<String, OwnedVariant>,
     key: &str,
     value: Option<&str>,
     operation: ErrorOperation,

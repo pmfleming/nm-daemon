@@ -2,7 +2,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::cache;
 use crate::connect_cancel::check_cancelled;

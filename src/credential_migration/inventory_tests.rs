@@ -2,7 +2,7 @@ use super::{Profile, SECRET, legacy_inventory_on};
 use crate::test_support::{bus::TestBus, workflows::isolated};
 use anyhow::Result;
 use std::collections::{BTreeMap, HashMap};
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 const FIRST: &str = "/items/a";
 const SECOND: &str = "/items/b";
@@ -106,7 +106,8 @@ fn inventory_publishes_only_complete_owner_fenced_associations() -> Result<()> {
                 server.object_server().at(SECOND, Item(false))?;
                 server.request_name(SECRET)?;
                 let mut profiles = [profile("first"), profile("second")];
-                let result = legacy_inventory_on(&bus.connect()?, &mut profiles);
+                let client = bus.connect()?;
+                let result = client.block_on(legacy_inventory_on(client.inner(), &mut profiles));
                 if mode != Mode::Success {
                     assert!(result.is_err(), "{mode:?}");
                     assert!(

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
-use zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 use super::{ConnectionSettings, DEVICE_IFACE, Nm, SETTINGS_CONNECTION_IFACE, owned_value};
 
@@ -698,7 +698,7 @@ fn share_payload_for_key_mgmt(
     settings: &ConnectionSettings,
     secrets: Option<&ConnectionSettings>,
     hidden: bool,
-    security: Option<&HashMap<String, OwnedValue>>,
+    security: Option<&HashMap<String, OwnedVariant>>,
     key_mgmt: &str,
 ) -> WifiSharePayload {
     match key_mgmt {
@@ -830,7 +830,7 @@ pub(super) enum WifiSecretKind {
 }
 
 pub(super) fn wifi_secret_kind(
-    security: &HashMap<String, OwnedValue>,
+    security: &HashMap<String, OwnedVariant>,
     ap: Option<&AccessPoint>,
 ) -> WifiSecretKind {
     let key_mgmt = setting_text(security, "key-mgmt").unwrap_or_default();
@@ -855,7 +855,7 @@ fn access_point_secret_kind(ap: Option<&AccessPoint>) -> WifiSecretKind {
     }
 }
 
-fn wep_secret_key(security: Option<&HashMap<String, OwnedValue>>) -> &'static str {
+fn wep_secret_key(security: Option<&HashMap<String, OwnedVariant>>) -> &'static str {
     let index = security
         .and_then(|section| setting::<u32>(section, "wep-tx-keyidx"))
         .unwrap_or(0)
@@ -866,7 +866,7 @@ fn wep_secret_key(security: Option<&HashMap<String, OwnedValue>>) -> &'static st
 fn wep_secret_needs_agent(
     settings: &ConnectionSettings,
     secrets: Option<&ConnectionSettings>,
-    security: &HashMap<String, OwnedValue>,
+    security: &HashMap<String, OwnedVariant>,
 ) -> bool {
     let key = wep_secret_key(Some(security));
     required_secret_needs_agent(
@@ -894,7 +894,7 @@ fn section_has_key(settings: &ConnectionSettings, section: &str, key: &str) -> b
         .is_some_and(|settings| settings.contains_key(key))
 }
 
-fn metered_from_settings(connection: &HashMap<String, OwnedValue>) -> String {
+fn metered_from_settings(connection: &HashMap<String, OwnedVariant>) -> String {
     match connection.get("metered").and_then(setting_u32).unwrap_or(0) {
         1 | 3 => "yes",
         2 | 4 => "no",
@@ -973,13 +973,13 @@ fn profile_ip_settings(settings: &ConnectionSettings, section: &str) -> ProfileI
     }
 }
 
-fn setting_address_data(value: &OwnedValue) -> Option<Vec<TargetIpAddress>> {
+fn setting_address_data(value: &OwnedVariant) -> Option<Vec<TargetIpAddress>> {
     Some(
         value_dicts(value)?
             .into_iter()
             .filter_map(|entry| {
                 Some(TargetIpAddress {
-                    address: setting_value_string(entry.get::<_, &Value>(&"address").ok()??)?,
+                    address: setting_value_string(entry.get::<_, &Variant>(&"address").ok()??)?,
                     prefix: entry.get(&"prefix").ok()??,
                 })
             })
@@ -987,16 +987,16 @@ fn setting_address_data(value: &OwnedValue) -> Option<Vec<TargetIpAddress>> {
     )
 }
 
-fn setting_route_data(value: &OwnedValue) -> Option<Vec<TargetIpRoute>> {
+fn setting_route_data(value: &OwnedVariant) -> Option<Vec<TargetIpRoute>> {
     Some(
         value_dicts(value)?
             .into_iter()
             .filter_map(|entry| {
                 Some(TargetIpRoute {
-                    dest: setting_value_string(entry.get::<_, &Value>(&"dest").ok()??)?,
+                    dest: setting_value_string(entry.get::<_, &Variant>(&"dest").ok()??)?,
                     prefix: entry.get(&"prefix").ok()??,
                     next_hop: entry
-                        .get::<_, &Value>(&"next-hop")
+                        .get::<_, &Variant>(&"next-hop")
                         .ok()
                         .flatten()
                         .and_then(setting_value_string)
@@ -1009,11 +1009,11 @@ fn setting_route_data(value: &OwnedValue) -> Option<Vec<TargetIpRoute>> {
     )
 }
 
-fn setting_string_list(value: &OwnedValue) -> Option<Vec<String>> {
+fn setting_string_list(value: &OwnedVariant) -> Option<Vec<String>> {
     crate::variant::value_list(value)
 }
 
-pub(super) fn setting_i64(value: &OwnedValue) -> Option<i64> {
+pub(super) fn setting_i64(value: &OwnedVariant) -> Option<i64> {
     i64::try_from(value)
         .ok()
         .or_else(|| setting_u32(value).map(i64::from))
@@ -1177,7 +1177,7 @@ fn ap_matches_band_channel(ap: &AccessPoint, band: Option<&str>, channel: u32) -
         && (channel == 0 || crate::model::frequency_channel(ap.frequency) == channel)
 }
 
-fn wifi_settings_section(settings: &ConnectionSettings) -> Option<&HashMap<String, OwnedValue>> {
+fn wifi_settings_section(settings: &ConnectionSettings) -> Option<&HashMap<String, OwnedVariant>> {
     let wireless = settings.get("802-11-wireless")?;
     if settings
         .get("connection")
@@ -1189,15 +1189,15 @@ fn wifi_settings_section(settings: &ConnectionSettings) -> Option<&HashMap<Strin
     Some(wireless)
 }
 
-fn setting_bool(value: &OwnedValue) -> Option<bool> {
+fn setting_bool(value: &OwnedVariant) -> Option<bool> {
     value.try_into().ok()
 }
 
-fn setting_u32(value: &OwnedValue) -> Option<u32> {
+fn setting_u32(value: &OwnedVariant) -> Option<u32> {
     value.try_into().ok()
 }
 
-fn setting_bytes(value: &OwnedValue) -> Option<Vec<u8>> {
+fn setting_bytes(value: &OwnedVariant) -> Option<Vec<u8>> {
     crate::variant::value_list(value)
 }
 

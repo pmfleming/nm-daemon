@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 use super::{
     apply_saved_activation_settings, cloned_wifi_connection_settings,
@@ -126,13 +126,13 @@ fn profile_activation_replaces_credentials_without_losing_security_or_network_op
         setting::<Vec<String>>(ip, "dns-data").unwrap(),
         ["1.1.1.1", "9.9.9.9"]
     );
-    let addresses = setting::<Vec<HashMap<String, OwnedValue>>>(ip, "address-data").unwrap();
+    let addresses = setting::<Vec<HashMap<String, OwnedVariant>>>(ip, "address-data").unwrap();
     assert_eq!(
         setting::<String>(&addresses[0], "address").as_deref(),
         Some("192.0.2.10")
     );
     assert_eq!(setting::<u32>(&addresses[0], "prefix"), Some(24));
-    let routes = setting::<Vec<HashMap<String, OwnedValue>>>(ip, "route-data").unwrap();
+    let routes = setting::<Vec<HashMap<String, OwnedVariant>>>(ip, "route-data").unwrap();
     assert_eq!(
         setting::<String>(&routes[0], "dest").as_deref(),
         Some("198.51.100.0")
@@ -262,9 +262,9 @@ fn test_ap(rsn_flags: u32) -> AccessPoint {
     }
 }
 
-fn setting<T>(settings: &HashMap<String, OwnedValue>, key: &str) -> Option<T>
+fn setting<T>(settings: &HashMap<String, OwnedVariant>, key: &str) -> Option<T>
 where
-    OwnedValue: TryInto<T>,
+    OwnedVariant: TryInto<T>,
 {
     settings.get(key)?.try_clone().ok()?.try_into().ok()
 }

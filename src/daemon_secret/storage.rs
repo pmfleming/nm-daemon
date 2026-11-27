@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, ensure};
 use zbus::Proxy;
-use zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 use super::{ConnectionSettings, PendingSecretRequest, SecretPersistenceOutcome, persistence};
 use crate::network_credentials::{self as schema, AGENT_OWNED, NOT_SAVED};
@@ -77,15 +77,13 @@ fn proxy(request: &PendingSecretRequest, path: &str, interface: &str) -> Result<
         .nm_owner
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("request owner unavailable"))?;
-    Ok(
-        zbus::blocking::proxy::Builder::<zbus::blocking::Proxy<'static>>::new(connection)
-            .destination(owner.clone())?
-            .path(path.to_string())?
-            .interface(interface.to_string())?
-            .cache_properties(zbus::proxy::CacheProperties::No)
-            .build()?
-            .into_inner(),
-    )
+    Ok(crate::sync_dbus::proxy::Builder::new(connection)
+        .destination(owner.clone())
+        .path(path.to_string())
+        .interface(interface.to_string())
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()?
+        .into_inner())
 }
 fn current(request: &PendingSecretRequest, cancelled: &AtomicBool) -> Result<()> {
     ensure!(
@@ -98,8 +96,8 @@ fn current(request: &PendingSecretRequest, cancelled: &AtomicBool) -> Result<()>
         .nm_connection
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("request transport unavailable"))?;
-    let bus = zbus::blocking::fdo::DBusProxy::new(connection)?
-        .into_inner()
+    let bus = connection
+        .block_on(zbus::fdo::DBusProxy::new(connection.inner()))?
         .into_inner();
     let owner: String = bounded(bus.call("GetNameOwner", &(NM,)))?;
     ensure!(
@@ -271,7 +269,7 @@ fn confirm(
     // Empty Update2 commits NM's *current* settings; it never overlays our old
     // response, drops an unrelated secret, or converts agent/temporary policy.
     let args = HashMap::from([("version-id", owned_value(expected)?)]);
-    let _: HashMap<String, OwnedValue> =
+    let _: HashMap<String, OwnedVariant> =
         bounded(profile.call("Update2", &(ConnectionSettings::new(), 1u32, args)))?;
     current(request, cancelled)?;
     ensure!(

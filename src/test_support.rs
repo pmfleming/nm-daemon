@@ -1,13 +1,11 @@
 use std::os::unix::net::UnixStream;
-use std::thread;
 
 pub(crate) mod bus;
 pub(crate) mod performance;
 pub(crate) mod workflows;
 
+use crate::sync_dbus::Connection;
 use zbus::Guid;
-use zbus::blocking::Connection;
-use zbus::blocking::connection::Builder;
 
 struct TestEndpoint;
 
@@ -52,17 +50,7 @@ impl TestPeer {
             .enable_all()
             .build()
             .expect("build test peer Tokio runtime");
-        let (server_socket, client_socket) = {
-            let _entered = runtime.enter();
-            (
-                tokio::net::UnixStream::from_std(server_socket)
-                    .expect("register test server socket"),
-                tokio::net::UnixStream::from_std(client_socket)
-                    .expect("register test client socket"),
-            )
-        };
         let guid = Guid::generate();
-        let server_name = server_name.to_owned();
 
         // Build both authenticated ends concurrently: each side waits for the
         // peer's D-Bus handshake. A real Unix socket also exercises zbus's
@@ -71,27 +59,24 @@ impl TestPeer {
         // their method-call subscriptions before starting the socket readers.
         // Lazy object_server().at() alone can lose the first request if the
         // reader runs before the dispatch task has subscribed (zbus 5.16).
-        let server_thread = thread::spawn(move || {
-            Builder::unix_stream(server_socket)
-                .server(guid)
-                .expect("configure test peer server")
-                .p2p()
-                .unique_name(server_name)
-                .expect("name test peer server")
-                .serve_at("/", TestEndpoint)
-                .expect("bootstrap test peer server dispatcher")
-                .build()
-                .expect("build test peer server")
-        });
-        let client = Builder::unix_stream(client_socket)
+        let server = zbus::connection::Builder::unix_stream(server_socket)
+            .server(guid)
+            .p2p()
+            .unique_name(server_name)
+            .serve_at("/", TestEndpoint)
+            .build();
+        let client = zbus::connection::Builder::unix_stream(client_socket)
             .p2p()
             .unique_name(client_name)
-            .expect("name test peer client")
             .serve_at("/", TestEndpoint)
-            .expect("bootstrap test peer client dispatcher")
-            .build()
-            .expect("build test peer client");
-        let server = server_thread.join().expect("join test peer server builder");
+            .build();
+        let (server, client) = runtime
+            .block_on(async { tokio::try_join!(server, client) })
+            .expect("build test peer connections");
+        let _entered = runtime.enter();
+        let server = Connection::from_async(server).expect("wrap test peer server");
+        let client = Connection::from_async(client).expect("wrap test peer client");
+        drop(_entered);
 
         Self {
             server,

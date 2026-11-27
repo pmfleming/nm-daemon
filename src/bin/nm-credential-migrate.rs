@@ -30,9 +30,10 @@ enum Command {
     },
 }
 
-fn main() -> anyhow::Result<()> {
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
-        Command::Inventory => nm_daemon::credential_inventory(),
+        Command::Inventory => nm_daemon::credential_inventory().await,
         Command::DiscardLegacy {
             item,
             uuid,
@@ -41,7 +42,7 @@ fn main() -> anyhow::Result<()> {
             confirm_loss,
         } => {
             anyhow::ensure!(confirm_loss, "explicit loss approval is required");
-            nm_daemon::discard_legacy_credential(&item, &uuid, &setting, &key)
+            nm_daemon::discard_legacy_credential(&item, &uuid, &setting, &key).await
         }
     }
 }

@@ -6,7 +6,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 const ITEM: &str = "/org/freedesktop/secrets/collection/test/1";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,20 +157,30 @@ fn disposal_is_exact_scoped_and_never_treats_a_prompt_as_deletion() -> Result<()
                     ("fixture-uuid", "", "psk"),
                     ("fixture-uuid", "802-11-wireless-security", ""),
                 ] {
-                    assert!(discard_on(&client, ITEM, identity.0, identity.1, identity.2).is_err());
+                    assert!(
+                        client
+                            .block_on(discard_on(
+                                client.inner(),
+                                ITEM,
+                                identity.0,
+                                identity.1,
+                                identity.2
+                            ))
+                            .is_err()
+                    );
                 }
                 assert_eq!(
                     state.reads.load(Ordering::SeqCst),
                     0,
                     "empty identity fails before metadata reads"
                 );
-                let result = discard_on(
-                    &client,
+                let result = client.block_on(discard_on(
+                    client.inner(),
                     ITEM,
                     "fixture-uuid",
                     "802-11-wireless-security",
                     "psk",
-                );
+                ));
                 assert_eq!(result.is_ok(), mode == Mode::Success, "{mode:?}");
                 assert_eq!(
                     state.deletes.load(Ordering::SeqCst),

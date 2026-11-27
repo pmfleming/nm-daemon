@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use super::{ACTIVE_CONNECTION_IFACE, DEVICE_IFACE, Nm, nonempty_string};
 use crate::error::{DomainError, ErrorOperation};
@@ -364,7 +364,7 @@ fn available_devices_by_profile(devices: &[NetworkDeviceSummary]) -> HashMap<&st
     result
 }
 
-fn object_path_property(proxy: &zbus::blocking::Proxy<'_>, name: &str) -> Option<String> {
+fn object_path_property(proxy: &crate::sync_dbus::Proxy<'_>, name: &str) -> Option<String> {
     proxy
         .get_property::<OwnedObjectPath>(name)
         .ok()
@@ -372,7 +372,7 @@ fn object_path_property(proxy: &zbus::blocking::Proxy<'_>, name: &str) -> Option
         .map(|path| path.to_string())
 }
 
-fn object_path_list_property(proxy: &zbus::blocking::Proxy<'_>, name: &str) -> Vec<String> {
+fn object_path_list_property(proxy: &crate::sync_dbus::Proxy<'_>, name: &str) -> Vec<String> {
     proxy
         .get_property::<Vec<OwnedObjectPath>>(name)
         .unwrap_or_default()

@@ -10,6 +10,7 @@ use crate::daemon_runtime::DaemonRuntime;
 use crate::error::{ErrorCode, ErrorOperation, ErrorReport};
 use crate::nm::{ConnectionSettings, NM_DEST};
 use crate::protocol::Stream;
+use crate::sync_dbus::Proxy;
 use crate::test_support::bus::TestBus;
 use crate::test_support::workflows::{ACTIVE, FakeNm, Outcome, PROFILE, isolated};
 use anyhow::Result;
@@ -17,8 +18,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
-use zbus::blocking::Proxy;
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 const SECURITY: &str = "802-11-wireless-security";
 
@@ -66,7 +66,9 @@ impl Harness {
             Arc::new(crate::nl80211::UnavailableWirelessTelemetry),
         )?;
         let runtime = DaemonRuntime::start(nm, executor.handle().clone())?;
-        export_secret_agent(&fake.peer.client, &runtime)?;
+        fake.peer
+            .client
+            .block_on(export_secret_agent(fake.peer.client.inner(), &runtime))?;
         change_network_manager_owner(
             &runtime,
             Some(fake.peer.server.unique_name().unwrap().to_string()),
@@ -143,7 +145,7 @@ impl Drop for Harness {
     }
 }
 fn get(
-    caller: &zbus::blocking::Connection,
+    caller: &crate::sync_dbus::Connection,
     agent: &str,
     settings: ConnectionSettings,
     flags: u32,

@@ -25,11 +25,8 @@ pub(crate) async fn run_daemon() -> Result<()> {
     let requests = Arc::clone(&interface.requests);
     let controls = Arc::clone(&interface.controls);
     let connection = zbus::connection::Builder::session()
-        .context("connect to session D-Bus")?
         .name(DBUS_BUS_NAME)
-        .with_context(|| format!("own D-Bus name {DBUS_BUS_NAME}"))?
         .serve_at(DBUS_OBJECT_PATH, interface)
-        .context("export nm-daemon D-Bus object")?
         .build()
         .await
         .context("start nm-daemon D-Bus service")?;
@@ -37,15 +34,11 @@ pub(crate) async fn run_daemon() -> Result<()> {
         connection.clone(),
         Arc::clone(&runtime),
     ));
-    let secret_runtime = Arc::clone(&runtime);
-    tokio::task::spawn_blocking(move || {
-        crate::daemon_secret::export_secret_agent(
-            &secret_runtime.network_manager_connection(),
-            &secret_runtime,
-        )
-    })
-    .await
-    .context("join NetworkManager SecretAgent export")??;
+    crate::daemon_secret::export_secret_agent(
+        runtime.network_manager_connection().inner(),
+        &runtime,
+    )
+    .await?;
     let nm_watch = tokio::spawn(crate::daemon_secret::watch_network_manager(Arc::clone(
         &runtime,
     )));
@@ -363,9 +356,9 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
+    use crate::sync_dbus::Proxy;
     use serde_json::{Value, json};
-    use zbus::blocking::Proxy;
-    use zvariant::OwnedObjectPath;
+    use zbus::OwnedObjectPath;
 
     use super::{DBUS_INTERFACE, DBUS_OBJECT_PATH, NmDaemonInterface};
     use crate::command::SystemCommandRunner;
@@ -456,19 +449,15 @@ mod tests {
 
         // Admission requires a broker-authenticated sender, not a nameless P2P caller.
         let bus = crate::test_support::bus::TestBus::new().unwrap();
-        let _daemon = zbus::blocking::connection::Builder::address(bus.address())
-            .unwrap()
+        let _daemon = crate::sync_dbus::connection::Builder::address(bus.address())
             .name(crate::protocol::DBUS_BUS_NAME)
-            .unwrap()
             .serve_at(
                 DBUS_OBJECT_PATH,
                 NmDaemonInterface::new(Arc::clone(&runtime), tokio_runtime.handle()),
             )
-            .unwrap()
             .build()
             .unwrap();
-        let client = zbus::blocking::connection::Builder::address(bus.address())
-            .unwrap()
+        let client = crate::sync_dbus::connection::Builder::address(bus.address())
             .build()
             .unwrap();
         let proxy = Proxy::new(
@@ -553,7 +542,7 @@ mod tests {
         tokio_runtime.block_on(runtime.shutdown());
     }
 
-    fn next_event(events: &mut zbus::blocking::proxy::SignalIterator<'_>) -> (String, Value) {
+    fn next_event(events: &mut crate::sync_dbus::SignalIterator<'_>) -> (String, Value) {
         let message = events.next().expect("daemon event signal");
         let (stream, event_json): (String, String) = message.body().deserialize().unwrap();
         (stream, serde_json::from_str(&event_json).unwrap())

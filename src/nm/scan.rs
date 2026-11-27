@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use zvariant::Value;
+use zbus::Variant;
 
 use super::scan_schedule::{
     ScanTurn, SharedScanOutcome, boottime_ms, is_transient_scan_rejection, rate_limit_wait,
@@ -283,9 +283,9 @@ impl Nm {
         tracing::info!(iface = %device.iface, path = %device.path, ssid_count = ssids.len(), "requesting NetworkManager scan");
         let wifi = self.proxy_path(&device.path, WIFI_IFACE)?;
         let options = if ssids.is_empty() {
-            HashMap::<&str, Value<'_>>::new()
+            HashMap::<&str, Variant<'_>>::new()
         } else {
-            HashMap::from([("ssids", Value::new(ssids.to_vec()))])
+            HashMap::from([("ssids", Variant::new(ssids.to_vec()))])
         };
         wifi.call::<_, _, ()>("RequestScan", &(options,))
             .context("RequestScan")

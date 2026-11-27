@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::Result;
-use zvariant::{DynamicType, OwnedValue, Value};
+use zbus::{DynamicType, OwnedVariant, Variant};
 
 use crate::error::{DomainError, ErrorOperation};
 use crate::model::{
@@ -185,7 +185,7 @@ fn validate_wireless_update(update: &WifiProfileAdvancedUpdate) -> Result<()> {
 }
 
 fn apply_cloned_address(
-    wireless: &mut HashMap<String, OwnedValue>,
+    wireless: &mut HashMap<String, OwnedVariant>,
     cloned: Option<&str>,
 ) -> Result<()> {
     let Some(cloned) = cloned else {
@@ -197,7 +197,7 @@ fn apply_cloned_address(
     set_clearable(wireless, "assigned-mac-address", Some(cloned))
 }
 
-fn apply_band(wireless: &mut HashMap<String, OwnedValue>, band: Option<WifiBand>) -> Result<()> {
+fn apply_band(wireless: &mut HashMap<String, OwnedVariant>, band: Option<WifiBand>) -> Result<()> {
     let Some(band) = band else {
         return Ok(());
     };
@@ -373,12 +373,12 @@ fn validate_eap_methods(eap: Option<&[String]>) -> Result<()> {
 /// For editor fields whose default means clear (empty text/list, channel zero).
 /// Absent preserves. Other scalars use `insert_optional_value`: zero/false are values.
 fn set_clearable<'a, T>(
-    section: &mut HashMap<String, OwnedValue>,
+    section: &mut HashMap<String, OwnedVariant>,
     key: &str,
     value: Option<T>,
 ) -> Result<()>
 where
-    T: Into<Value<'a>> + DynamicType + Default + PartialEq,
+    T: Into<Variant<'a>> + DynamicType + Default + PartialEq,
 {
     let Some(value) = value else {
         return Ok(());
@@ -391,14 +391,14 @@ where
     Ok(())
 }
 
-fn text(section: &HashMap<String, OwnedValue>, key: &str) -> Option<String> {
+fn text(section: &HashMap<String, OwnedVariant>, key: &str) -> Option<String> {
     setting_text(section, key).filter(|value| !value.is_empty())
 }
 
 /// Certificate and key properties are byte arrays; NetworkManager stores URIs
 /// NUL-terminated, and DER blobs that are not valid UTF-8 are reported as a
 /// stable marker instead of mangled text.
-fn blob(section: &HashMap<String, OwnedValue>, key: &str) -> Option<String> {
+fn blob(section: &HashMap<String, OwnedVariant>, key: &str) -> Option<String> {
     let bytes: Vec<u8> = crate::variant::value_list(section.get(key)?)?;
     let bytes = bytes.strip_suffix(&[0]).unwrap_or(&bytes);
     if bytes.is_empty() {
@@ -410,7 +410,7 @@ fn blob(section: &HashMap<String, OwnedValue>, key: &str) -> Option<String> {
     }
 }
 
-fn secret_flags(section: &HashMap<String, OwnedValue>, key: &str) -> SecretFlags {
+fn secret_flags(section: &HashMap<String, OwnedVariant>, key: &str) -> SecretFlags {
     SecretFlags::from_code(setting(section, key).unwrap_or(0))
 }
 

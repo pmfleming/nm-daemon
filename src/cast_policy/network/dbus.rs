@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use super::{enabled_interfaces, tests::settings};
 use crate::nm::{ConnectionSettings, NM_PATH};
@@ -150,7 +150,6 @@ impl Fixture {
         server.at(DEVICE, Device(Arc::clone(&state)))?;
         server.at(ACTIVE, Active)?;
         server.at(PROFILE, Saved(Arc::clone(&state)))?;
-        drop(server);
         Ok(Self {
             peer,
             state,

@@ -1,7 +1,7 @@
 use anyhow::{Result, bail};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use super::{display_ssid, validate_bssid, validate_ssid_bytes};
 

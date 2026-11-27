@@ -1,9 +1,10 @@
 use std::io::Write;
 
 use anyhow::{Context, Result};
+use futures::StreamExt;
 use serde_json::{Value, json};
-use zbus::blocking::Proxy;
-use zbus::blocking::proxy::SignalIterator;
+use zbus::Proxy;
+use zbus::proxy::SignalStream;
 
 use crate::application::ConnectRequest;
 use crate::cli::{
@@ -27,11 +28,11 @@ pub(crate) enum ForwardOutcome {
     Unavailable,
 }
 
-pub(crate) fn try_forward_command(command: &Command) -> Result<ForwardOutcome> {
+pub(crate) async fn try_forward_command(command: &Command) -> Result<ForwardOutcome> {
     if !is_forwardable(command) {
         return Ok(ForwardOutcome::NotForwardable);
     }
-    let connection = match zbus::blocking::Connection::session() {
+    let connection = match zbus::Connection::session().await {
         Ok(connection) => connection,
         Err(error) => {
             tracing::debug!(%error, "session D-Bus unavailable; running command directly");
@@ -39,34 +40,41 @@ pub(crate) fn try_forward_command(command: &Command) -> Result<ForwardOutcome> {
         }
     };
     let proxy = Proxy::new(&connection, DBUS_BUS_NAME, DBUS_OBJECT_PATH, DBUS_INTERFACE)
+        .await
         .context("create nm-daemon D-Bus proxy")?;
-    dispatch_forward(&proxy, command)
+    dispatch_forward(&proxy, command).await
 }
 
-fn dispatch_forward(proxy: &Proxy<'_>, command: &Command) -> Result<ForwardOutcome> {
+async fn dispatch_forward(proxy: &Proxy<'_>, command: &Command) -> Result<ForwardOutcome> {
     match command {
         Command::Wifi {
             command: WifiCommand::Scan(options),
-        } => forward_scan(proxy, options),
+        } => forward_scan(proxy, options).await,
         Command::Wifi {
             command: WifiCommand::Connect(options),
-        } => forward_connect(
-            proxy,
-            crate::actions::connect_ssid_request(options.clone())?,
-        ),
+        } => {
+            forward_connect(
+                proxy,
+                crate::actions::connect_ssid_request(options.clone())?,
+            )
+            .await
+        }
         Command::Wifi {
             command: WifiCommand::ConnectTarget(options),
-        } => forward_connect(
-            proxy,
-            crate::actions::connect_target_request(options.clone())?,
-        ),
+        } => {
+            forward_connect(
+                proxy,
+                crate::actions::connect_target_request(options.clone())?,
+            )
+            .await
+        }
         Command::Hotspot {
             command: HotspotCommand::Start(options),
-        } => forward_hotspot_start(proxy, options),
+        } => forward_hotspot_start(proxy, options).await,
         Command::Vpn {
             command: VpnCommand::Connect(options),
-        } => forward_vpn_connect(proxy, options),
-        _ => forward_immediate(proxy, command),
+        } => forward_vpn_connect(proxy, options).await,
+        _ => forward_immediate(proxy, command).await,
     }
 }
 
@@ -83,11 +91,11 @@ fn is_forwardable(command: &Command) -> bool {
     ) || immediate_request(command).is_some()
 }
 
-fn forward_immediate(proxy: &Proxy<'_>, command: &Command) -> Result<ForwardOutcome> {
+async fn forward_immediate(proxy: &Proxy<'_>, command: &Command) -> Result<ForwardOutcome> {
     let Some((method, params)) = immediate_request(command) else {
         return Ok(ForwardOutcome::NotForwardable);
     };
-    let Some(response) = safety::call(proxy, method, &params)? else {
+    let Some(response) = safety::call(proxy, method, &params).await? else {
         return Ok(ForwardOutcome::Unavailable);
     };
     print_response(&response.body).map_err(|error| {
@@ -100,7 +108,7 @@ fn forward_immediate(proxy: &Proxy<'_>, command: &Command) -> Result<ForwardOutc
     Ok(ForwardOutcome::Handled)
 }
 
-fn forward_scan(proxy: &Proxy<'_>, options: &ScanOptions) -> Result<ForwardOutcome> {
+async fn forward_scan(proxy: &Proxy<'_>, options: &ScanOptions) -> Result<ForwardOutcome> {
     let params = json!({
         "timeout": options.timeout,
         "strict": options.strict,
@@ -115,11 +123,14 @@ fn forward_scan(proxy: &Proxy<'_>, options: &ScanOptions) -> Result<ForwardOutco
         params,
         Stream::WifiScan,
         || ForwardOutcome::Unavailable,
-        |events| finish_scan(events, options.quiet),
+        Finish::Scan {
+            quiet: options.quiet,
+        },
     )
+    .await
 }
 
-fn forward_connect(proxy: &Proxy<'_>, request: ConnectRequest) -> Result<ForwardOutcome> {
+async fn forward_connect(proxy: &Proxy<'_>, request: ConnectRequest) -> Result<ForwardOutcome> {
     let params = json!({
         "target": &request.candidate.target,
         "password": &request.password,
@@ -132,11 +143,12 @@ fn forward_connect(proxy: &Proxy<'_>, request: ConnectRequest) -> Result<Forward
         params,
         Stream::WifiConnect,
         || ForwardOutcome::DirectConnect(Box::new(request)),
-        finish_operation_result,
+        Finish::Operation,
     )
+    .await
 }
 
-fn forward_hotspot_start(
+async fn forward_hotspot_start(
     proxy: &Proxy<'_>,
     options: &HotspotStartOptions,
 ) -> Result<ForwardOutcome> {
@@ -150,20 +162,23 @@ fn forward_hotspot_start(
         "device": options.device,
     })
     .to_string();
-    forward_simple_operation(proxy, Method::HotspotStart, params, Stream::Hotspot)
+    forward_simple_operation(proxy, Method::HotspotStart, params, Stream::Hotspot).await
 }
 
-fn forward_vpn_connect(proxy: &Proxy<'_>, options: &VpnConnectOptions) -> Result<ForwardOutcome> {
+async fn forward_vpn_connect(
+    proxy: &Proxy<'_>,
+    options: &VpnConnectOptions,
+) -> Result<ForwardOutcome> {
     let params = json!({
         "uuid": options.uuid,
         "path": options.path,
         "timeout": options.timeout,
     })
     .to_string();
-    forward_simple_operation(proxy, Method::VpnConnect, params, Stream::Vpn)
+    forward_simple_operation(proxy, Method::VpnConnect, params, Stream::Vpn).await
 }
 
-fn forward_simple_operation(
+async fn forward_simple_operation(
     proxy: &Proxy<'_>,
     method: Method,
     params: String,
@@ -175,14 +190,15 @@ fn forward_simple_operation(
         params,
         stream,
         || ForwardOutcome::Unavailable,
-        finish_operation_result,
+        Finish::Operation,
     )
+    .await
 }
 
 /// Renders the terminal event of a simple start/succeed/fail operation as the
 /// same CLI envelope the direct implementation would have printed.
-fn finish_operation_result(mut events: CorrelatedEvents<'_>) -> Result<ForwardOutcome> {
-    while let Some(event) = events.next()? {
+async fn finish_operation_result(mut events: CorrelatedEvents<'_>) -> Result<ForwardOutcome> {
+    while let Some(event) = events.next().await? {
         if finish_operation_event(&event)? {
             return Ok(ForwardOutcome::Handled);
         }
@@ -206,22 +222,28 @@ fn finish_operation_event(event: &Value) -> Result<bool> {
     Ok(true)
 }
 
-fn run_operation<'a>(
-    proxy: &'a Proxy<'_>,
+/// How the correlated events of an accepted operation are rendered.
+enum Finish {
+    Scan { quiet: bool },
+    Operation,
+}
+
+async fn run_operation(
+    proxy: &Proxy<'_>,
     method: Method,
     params: String,
     stream: Stream,
     unavailable: impl FnOnce() -> ForwardOutcome,
-    finish: impl FnOnce(CorrelatedEvents<'a>) -> Result<ForwardOutcome>,
+    finish: Finish,
 ) -> Result<ForwardOutcome> {
-    let events = match proxy.receive_signal("Event") {
+    let events = match proxy.receive_signal("Event").await {
         Ok(events) => events,
         Err(error) => {
             tracing::debug!(%method, %error, "could not receive daemon events");
             return Ok(unavailable());
         }
     };
-    let Some(reply) = safety::call(proxy, method, &params)? else {
+    let Some(reply) = safety::call(proxy, method, &params).await? else {
         return Ok(unavailable());
     };
     let response =
@@ -231,15 +253,20 @@ fn run_operation<'a>(
         return Ok(ForwardOutcome::Handled);
     }
     let request_id = request_id(&response).map_err(|error| safety::unknown(method, None, error))?;
-    let result = finish(CorrelatedEvents {
+    let events = CorrelatedEvents {
         events,
         stream,
         request_id: request_id.clone(),
-    });
+    };
+    let result = match finish {
+        Finish::Scan { quiet } => finish_scan(events, quiet).await,
+        Finish::Operation => finish_operation_result(events).await,
+    };
     match result {
         Err(error) if !crate::output::is_reported_error(&error) => {
             if let Some(event) =
                 safety::recover_terminal(proxy, method, stream, &request_id, reply.owner.as_ref())
+                    .await
             {
                 finish_operation_event(&event)?;
                 return Ok(ForwardOutcome::Handled);
@@ -251,14 +278,14 @@ fn run_operation<'a>(
 }
 
 struct CorrelatedEvents<'a> {
-    events: SignalIterator<'a>,
+    events: SignalStream<'a>,
     stream: Stream,
     request_id: String,
 }
 
 impl CorrelatedEvents<'_> {
-    fn next(&mut self) -> Result<Option<Value>> {
-        for message in &mut self.events {
+    async fn next(&mut self) -> Result<Option<Value>> {
+        while let Some(message) = self.events.next().await {
             let (stream, event_json): (String, String) = message.body().deserialize()?;
             let event: Value =
                 serde_json::from_str(&event_json).context("parse nm-daemon event JSON")?;
@@ -272,9 +299,9 @@ impl CorrelatedEvents<'_> {
     }
 }
 
-fn finish_scan(mut events: CorrelatedEvents<'_>, quiet: bool) -> Result<ForwardOutcome> {
+async fn finish_scan(mut events: CorrelatedEvents<'_>, quiet: bool) -> Result<ForwardOutcome> {
     let mut access_points = Value::Array(Vec::new());
-    while let Some(event) = events.next()? {
+    while let Some(event) = events.next().await? {
         if handle_scan_event(event, &mut access_points, quiet)? {
             return Ok(ForwardOutcome::Handled);
         }

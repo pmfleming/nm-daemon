@@ -1,9 +1,9 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use crate::sync_dbus::{Connection, Proxy};
 use anyhow::Result;
-use zbus::blocking::{Connection, Proxy};
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::command::{CommandRunner, default_runner};
 use crate::error::{ErrorOperation, ensure_domain};
@@ -90,10 +90,8 @@ pub(crate) struct Nm {
     destination: String,
     service_name: String,
     scope: Mutex<Option<Arc<Nm>>>,
-    // Store async handles so dropping an owner scope on an async control path
-    // cannot invoke the blocking proxy destructor's nested runtime.
-    root_proxy: zbus::Proxy<'static>,
-    settings_proxy: zbus::Proxy<'static>,
+    root_proxy: Proxy<'static>,
+    settings_proxy: Proxy<'static>,
     commands: Arc<dyn CommandRunner>,
     events: Arc<events::NetworkEvents>,
     wireless_telemetry: Arc<dyn WirelessTelemetry>,
@@ -145,9 +143,8 @@ impl Nm {
         wireless_telemetry: Arc<dyn WirelessTelemetry>,
         events: Arc<events::NetworkEvents>,
     ) -> Result<Self> {
-        let root_proxy = uncached_proxy(&conn, &destination, NM_PATH, NM_IFACE)?.into_inner();
-        let settings_proxy =
-            uncached_proxy(&conn, &destination, SETTINGS_PATH, SETTINGS_IFACE)?.into_inner();
+        let root_proxy = uncached_proxy(&conn, &destination, NM_PATH, NM_IFACE)?;
+        let settings_proxy = uncached_proxy(&conn, &destination, SETTINGS_PATH, SETTINGS_IFACE)?;
         Ok(Self {
             events,
             conn,
@@ -191,7 +188,7 @@ impl Nm {
         if self.service_name.starts_with(':') {
             return Ok(self.service_name.clone());
         }
-        let bus = zbus::blocking::fdo::DBusProxy::new(&self.conn)?;
+        let bus = crate::sync_dbus::fdo::DBusProxy::new(&self.conn)?;
         Ok(bus
             .get_name_owner(self.service_name.as_str().try_into()?)?
             .to_string())
@@ -298,11 +295,11 @@ impl Nm {
     }
 
     pub(super) fn root_proxy(&self) -> Proxy<'static> {
-        self.root_proxy.clone().into()
+        self.root_proxy.clone()
     }
 
     pub(super) fn settings_proxy(&self) -> Proxy<'static> {
-        self.settings_proxy.clone().into()
+        self.settings_proxy.clone()
     }
 
     pub(super) fn proxy<'a>(&'a self, path: &'a str, iface: &'a str) -> Result<Proxy<'a>> {
@@ -339,10 +336,15 @@ fn uncached_proxy(
     path: &str,
     interface: &str,
 ) -> Result<Proxy<'static>> {
-    zbus::blocking::proxy::Builder::new(conn)
-        .destination(destination.to_owned())?
-        .path(path.to_owned())?
-        .interface(interface.to_owned())?
+    // Invalid names stay plain zbus errors for the caller to classify, as they
+    // were when the builder setters reported them.
+    let destination = zbus::names::BusName::try_from(destination.to_owned())?;
+    let path = zbus::ObjectPath::try_from(path.to_owned())?;
+    let interface = zbus::names::InterfaceName::try_from(interface.to_owned())?;
+    crate::sync_dbus::proxy::Builder::new(conn)
+        .destination(destination)
+        .path(path)
+        .interface(interface)
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .map_err(|error| ensure_domain(ErrorOperation::CreateDbusProxy, error.into()))

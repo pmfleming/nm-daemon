@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use super::ForgetService;
 use crate::nm::{ConnectionSettings, NM_PATH, Nm};
