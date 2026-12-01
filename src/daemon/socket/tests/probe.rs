@@ -1,5 +1,5 @@
 //! Explicit real-Quickshell acceptance, never a live NetworkManager service.
-use super::*;
+use super::{Arc, Context, Duration, Outcome, PathBuf, Result, Rig, ensure, isolated, open_target};
 use std::process::Stdio;
 use tokio::{io::AsyncReadExt, process::Command};
 
@@ -75,11 +75,7 @@ fn native_quickshell_nm_socket_acceptance() -> Result<()> {
             for scenario in SCENARIOS {
                 let rig = Rig::new(scenario.outcome)?;
                 std::fs::create_dir_all(rig.directory.join("home"))?;
-                let mut target = crate::model::example_connect_target(false);
-                target.ap_path = Some(crate::model::NmObjectPath::parse(
-                    "/org/freedesktop/NetworkManager/AccessPoint/1".into(),
-                )?);
-                target.security = Some(crate::model::Security::Open);
+                let target = open_target()?;
                 let executable = std::env::var_os("QUICKSHELL_BIN")
                     .map(PathBuf::from)
                     .or_else(|| {

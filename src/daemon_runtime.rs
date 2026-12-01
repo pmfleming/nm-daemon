@@ -60,6 +60,17 @@ impl TaskKind {
             Self::Vpn => Stream::Vpn,
         }
     }
+
+    fn operation(self) -> ErrorOperation {
+        match self {
+            Self::Connect => ErrorOperation::Connect,
+            Self::Scan => ErrorOperation::Scan,
+            Self::Band => ErrorOperation::BandOperation,
+            Self::Statistics => ErrorOperation::Statistics,
+            Self::Hotspot => ErrorOperation::HotspotOperation,
+            Self::Vpn => ErrorOperation::VpnOperation,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -934,19 +945,6 @@ impl DaemonRuntime {
 impl BackgroundScanScheduler for Arc<DaemonRuntime> {
     fn schedule_scan(&self, timeout: Duration) {
         self.schedule_cache_refresh(timeout);
-    }
-}
-
-impl TaskKind {
-    fn operation(self) -> ErrorOperation {
-        match self {
-            Self::Connect => ErrorOperation::Connect,
-            Self::Scan => ErrorOperation::Scan,
-            Self::Band => ErrorOperation::BandOperation,
-            Self::Statistics => ErrorOperation::Statistics,
-            Self::Hotspot => ErrorOperation::HotspotOperation,
-            Self::Vpn => ErrorOperation::VpnOperation,
-        }
     }
 }
 

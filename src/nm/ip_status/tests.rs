@@ -1,4 +1,4 @@
-use super::*;
+use super::{IpFamily, Ipv6Addr, Nm, OwnedObjectPath, Result};
 use crate::command::SystemCommandRunner;
 use crate::nl80211::UnavailableWirelessTelemetry;
 use crate::test_support::{bus::TestBus, workflows::isolated};

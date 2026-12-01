@@ -57,7 +57,7 @@ impl HealthFeedback {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Duration, HealthFeedback, Instant};
     use serde_json::json;
     #[test]
     fn suppresses_duplicates_and_owned_connects_without_suppressing_other_consumers() {

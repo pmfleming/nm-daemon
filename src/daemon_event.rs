@@ -186,6 +186,26 @@ impl<'a, 'e> OperationEvents<'a, 'e> {
         );
     }
 
+    /// Publish an operation's terminal event. A success that lands after
+    /// cancellation is rolled back first and reported as cancelled.
+    pub(crate) fn finish<T: Serialize>(
+        &self,
+        result: Result<T>,
+        cancellation: &std::sync::atomic::AtomicBool,
+        rollback: impl FnOnce(&T),
+        operation: ErrorOperation,
+        cancellation_message: &str,
+    ) {
+        match result {
+            Ok(result) if cancellation.load(std::sync::atomic::Ordering::Relaxed) => {
+                rollback(&result);
+                self.cancelled(cancellation_message);
+            }
+            Ok(result) => self.succeeded(&result),
+            Err(error) => self.error(&error, operation, cancellation_message),
+        }
+    }
+
     pub(crate) fn error(
         &self,
         error: &anyhow::Error,

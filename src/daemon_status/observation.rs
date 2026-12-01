@@ -123,7 +123,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{MAX_REVISION, Result, StatusObservations, json};
 
     #[test]
     fn unchanged_reads_share_watch_identity_and_unavailable_is_ordered() {
@@ -253,21 +253,7 @@ mod tests {
             daemon_status::{SharedPayloads, SubscriptionState},
             protocol::Stream,
         };
-        use futures::StreamExt;
-        use zbus::{MessageStream, connection::Builder, object_server::SignalEmitter};
-        let (server, client) = std::os::unix::net::UnixStream::pair().unwrap();
-        let (server, client) = tokio::try_join!(
-            Builder::unix_stream(server)
-                .server(zbus::Guid::generate())
-                .p2p()
-                .build(),
-            Builder::unix_stream(client).p2p().build(),
-        )
-        .unwrap();
-        let mut events = MessageStream::from(&client);
-        let emitter = SignalEmitter::new(&server, crate::protocol::DBUS_OBJECT_PATH)
-            .unwrap()
-            .into_owned();
+        let (emitter, mut events, _server) = crate::test_support::p2p_signal_capture().await;
         let mut subscription = SubscriptionState::new(
             "status-owned".into(),
             Some("owner".into()),
@@ -287,24 +273,7 @@ mod tests {
                 ..Default::default()
             });
         }
-        let received = tokio::time::timeout(std::time::Duration::from_secs(3), async {
-            let mut values = Vec::new();
-            while values.len() < 2 {
-                let message = events.next().await.unwrap().unwrap();
-                if message
-                    .header()
-                    .member()
-                    .is_some_and(|name| name.as_str() == "Event")
-                {
-                    let (stream, body): (String, String) = message.body().deserialize().unwrap();
-                    assert_eq!(stream, "wifi.status");
-                    values.push(serde_json::from_str::<Value>(&body).unwrap());
-                }
-            }
-            values
-        })
-        .await
-        .unwrap();
+        let received = crate::test_support::next_events(&mut events, "wifi.status", 2).await;
         assert_eq!(received[0]["data"]["status"], available);
         assert_eq!(received[1]["data"]["status"], unavailable);
         assert_eq!(received[1]["subscription_id"], "status-owned");

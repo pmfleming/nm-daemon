@@ -1,4 +1,4 @@
-use super::*;
+use super::{Harness, PATH, Result, flags, isolated, owned_value, setting, text};
 
 #[test]
 fn retention_uses_native_lifetime_and_preserving_explicit_opt_in() -> Result<()> {

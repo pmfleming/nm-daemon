@@ -1,7 +1,14 @@
 //! Decode the actual response bodies, not parallel frontend-shaped Rust structs.
 //! Some output DTOs borrow compile-time labels. Tests retain their small JSON
 //! fixtures for the process lifetime; no deserialization is added to live paths.
-use super::*;
+use super::{
+    ConnectEnginePath, ConnectFailureReason, HotspotCapabilities, NetworkDeactivateResult,
+    NetworkDeviceSummary, NetworkEntry, NetworkInventory, NetworkSnapshotMetadata,
+    NetworkStateSummary, ProfileActivationResult, RadioPowerResult, ShelllistContractFixture,
+    Value, VpnProfileSummary, VpnStatus, WifiBandStatus, WifiPowerResult, WifiProfileDetails,
+    WifiStatus, json, method_contract_fixtures, serialized_boundary_snapshot,
+    shelllist_contract_fixture,
+};
 use serde::Deserialize;
 fn decode<T: Deserialize<'static>>(value: &Value) -> T {
     T::deserialize(&*Box::leak(Box::new(value.clone())))

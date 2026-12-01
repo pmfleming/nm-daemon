@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use anyhow::Result;
 use serde::Deserialize;
@@ -80,28 +80,26 @@ fn run_hotspot_worker(
     events.phase("started", "preparing");
     events.phase("progress", "activating");
 
-    match Application::new(nm)
+    let result = Application::new(nm)
         .start_hotspot(request, Some(cancellation))
-        .and_then(|result| nm.ensure_current_owner().map(|()| result))
-    {
-        Ok(result) if cancellation.load(Ordering::Relaxed) => {
-            // A late success must not leave a cancelled hotspot broadcasting.
-            let stopped = Application::new(nm).stop_hotspot();
-            tracing::info!(
-                %request_id,
-                ssid = result.hotspot.ssid.as_deref().unwrap_or("unknown"),
-                stopped = stopped.is_ok(),
-                "stopped hotspot that activated after cancellation"
-            );
-            events.cancelled("Hotspot start was cancelled");
-        }
-        Ok(result) => events.succeeded(&result),
-        Err(error) => events.error(
-            &error,
-            ErrorOperation::HotspotOperation,
-            "Hotspot start was cancelled",
-        ),
-    }
+        .and_then(|result| nm.ensure_current_owner().map(|()| result));
+    // A late success must not leave a cancelled hotspot broadcasting.
+    let stop = |result: &crate::model::HotspotStartResult| {
+        let stopped = Application::new(nm).stop_hotspot();
+        tracing::info!(
+            %request_id,
+            ssid = result.hotspot.ssid.as_deref().unwrap_or("unknown"),
+            stopped = stopped.is_ok(),
+            "stopped hotspot that activated after cancellation"
+        );
+    };
+    events.finish(
+        result,
+        cancellation,
+        stop,
+        ErrorOperation::HotspotOperation,
+        "Hotspot start was cancelled",
+    );
 }
 
 #[cfg(test)]

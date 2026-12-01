@@ -137,26 +137,32 @@ impl NmDaemonInterface {
         let method = method.to_string();
         let params_json = params_json.to_string();
         let runtime = Arc::clone(&self.runtime);
-        admitted.encoded(
-            self.requests
-                .call_async(move || {
-                    json_response(dispatch_call(
-                        &method,
-                        &params_json,
-                        owner,
-                        emitter,
-                        &runtime,
-                    ))
-                })
-                .await
-                .unwrap_or_else(|error| {
-                    json_response(Err(crate::error::DomainError::internal(
-                        ErrorOperation::Unknown,
-                        format!("D-Bus call task failed: {error}"),
-                    )
-                    .into()))
-                }),
-        )
+        let response = self
+            .on_request_lane(ErrorOperation::Unknown, "D-Bus call task", move || {
+                dispatch_call(&method, &params_json, owner, emitter, &runtime)
+            })
+            .await;
+        admitted.encoded(response)
+    }
+
+    /// Run blocking work on the bounded request lane; a lost task is answered
+    /// as an internal error rather than left without a reply.
+    async fn on_request_lane(
+        &self,
+        operation: ErrorOperation,
+        task: &'static str,
+        work: impl FnOnce() -> Result<serde_json::Value> + Send + 'static,
+    ) -> String {
+        self.requests
+            .call_async(move || json_response(work()))
+            .await
+            .unwrap_or_else(|error| {
+                json_response(Err(crate::error::DomainError::internal(
+                    operation,
+                    format!("{task} failed: {error}"),
+                )
+                .into()))
+            })
     }
 
     async fn subscribe_owned(
@@ -170,20 +176,14 @@ impl NmDaemonInterface {
             Err(response) => return response,
         };
         let runtime = Arc::clone(&self.runtime);
-        admitted.encoded(
-            self.requests
-                .call_async(move || {
-                    json_response(subscribe_streams(streams, owner, emitter, &runtime))
-                })
-                .await
-                .unwrap_or_else(|error| {
-                    json_response(Err(crate::error::DomainError::internal(
-                        ErrorOperation::Subscribe,
-                        format!("D-Bus subscription task failed: {error}"),
-                    )
-                    .into()))
-                }),
-        )
+        let response = self
+            .on_request_lane(
+                ErrorOperation::Subscribe,
+                "D-Bus subscription task",
+                move || subscribe_streams(streams, owner, emitter, &runtime),
+            )
+            .await;
+        admitted.encoded(response)
     }
 
     /// In-flight NetworkManager calls may finish after cancellation.

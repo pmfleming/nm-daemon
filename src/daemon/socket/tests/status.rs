@@ -1,5 +1,5 @@
 //! Real serializers/ingress; synthetic NM facts, no host backend or effects.
-use super::*;
+use super::{Context, Outcome, Result, Rig, Value, isolated, json};
 
 #[test]
 fn status_watch_and_reads_share_identity_and_repair_quiet_final_loss() -> Result<()> {
@@ -52,12 +52,7 @@ fn status_watch_and_reads_share_identity_and_repair_quiet_final_loss() -> Result
                         .as_u64()
                         .context("baseline status revision")?
             );
-            assert_eq!(
-                rig.runtime
-                    .subscriber_owners(crate::protocol::Stream::WifiSecret)
-                    .len(),
-                2
-            );
+            assert_eq!(rig.secret_owners().len(), 2);
             assert_eq!(peer.call("wifi.status", json!({}))?["ok"], true);
             // Lose only the scripted NM endpoint, not the admitted daemon/owner.
             // The real read serializer must publish unavailable, never inactive.
@@ -86,12 +81,7 @@ fn status_watch_and_reads_share_identity_and_repair_quiet_final_loss() -> Result
                     ["status"],
                 "unknown"
             );
-            assert_eq!(
-                rig.runtime
-                    .subscriber_owners(crate::protocol::Stream::WifiSecret)
-                    .len(),
-                2
-            );
+            assert_eq!(rig.secret_owners().len(), 2);
             let state = rig.fake.state.lock().unwrap();
             assert!(state.activations.is_empty());
             assert!(state.deactivated.is_empty());

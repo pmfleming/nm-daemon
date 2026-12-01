@@ -305,7 +305,10 @@ fn forget_target(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ActivateProfileParams, DeactivateParams, ErrorOperation, connect_target_for_network_key,
+        forget_target,
+    };
 
     const PROFILE_PATH: &str = "/org/freedesktop/NetworkManager/Settings/1";
 

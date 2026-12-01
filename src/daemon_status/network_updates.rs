@@ -139,7 +139,6 @@ mod tests {
     use crate::daemon_status::{SharedPayloads, SubscriptionState};
     use crate::protocol::Stream;
     use serde_json::{Value, json};
-    use std::time::Duration;
     fn networks(key: &str, strength: u8) -> Value {
         json!({"networks":[{"key":key,"strength":strength,"last_seen_age_ms":1}]})
     }
@@ -204,21 +203,7 @@ mod tests {
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn real_dbus_emission_preserves_subscription_cursor_and_replacement_baseline() {
-        use futures::StreamExt;
-        use zbus::{MessageStream, connection::Builder, object_server::SignalEmitter};
-        let (server, client) = std::os::unix::net::UnixStream::pair().unwrap();
-        let (server, client) = tokio::try_join!(
-            Builder::unix_stream(server)
-                .server(zbus::Guid::generate())
-                .p2p()
-                .build(),
-            Builder::unix_stream(client).p2p().build(),
-        )
-        .unwrap();
-        let mut events = MessageStream::from(&client);
-        let emitter = SignalEmitter::new(&server, crate::protocol::DBUS_OBJECT_PATH)
-            .unwrap()
-            .into_owned();
+        let (emitter, mut events, _server) = crate::test_support::p2p_signal_capture().await;
         let mut first = SubscriptionState::new(
             "first".into(),
             Some("owner-a".into()),
@@ -241,24 +226,7 @@ mod tests {
             networks: Some(networks("b", 70)),
             ..Default::default()
         });
-        let received = tokio::time::timeout(Duration::from_secs(3), async {
-            let mut values = Vec::new();
-            while values.len() < 4 {
-                let message = events.next().await.unwrap().unwrap();
-                if message
-                    .header()
-                    .member()
-                    .is_some_and(|name| name.as_str() == "Event")
-                {
-                    let (stream, body): (String, String) = message.body().deserialize().unwrap();
-                    assert_eq!(stream, "wifi.networks");
-                    values.push(serde_json::from_str::<Value>(&body).unwrap());
-                }
-            }
-            values
-        })
-        .await
-        .unwrap();
+        let received = crate::test_support::next_events(&mut events, "wifi.networks", 4).await;
         for (index, value) in received[..3].iter().enumerate() {
             assert_eq!(value["subscription_id"], "first");
             assert_eq!(value["data"]["base_revision"], index);

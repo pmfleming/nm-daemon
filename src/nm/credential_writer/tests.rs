@@ -4,7 +4,10 @@ use std::sync::{Arc, Mutex};
 use anyhow::Result;
 use zbus::{OwnedObjectPath, OwnedVariant};
 
-use super::*;
+use super::{
+    ConnectionSettings, Context, Nm, ProfileEdit, flags, owned_value, setting, text,
+    validate_policy_changes,
+};
 use crate::network_credentials::{flags_key, set_system_owned, set_text};
 use crate::test_support::{TestPeer, workflows::isolated};
 use crate::variant::value_map;

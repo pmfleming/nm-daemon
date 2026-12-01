@@ -1,7 +1,9 @@
 //! Real private D-Bus + Unix sockets; all NetworkManager work is scripted.
 mod probe;
 mod status;
-use super::*;
+use super::{
+    Arc, DBUS_OBJECT_PATH, JsonlListener, JsonlSocketConfig, NmDaemonInterface, Result, Service,
+};
 use crate::test_support::{
     bus::TestBus,
     workflows::{FakeNm, Outcome, isolated},
@@ -102,6 +104,10 @@ impl Rig {
             crate::protocol::DBUS_INTERFACE,
         )?)
     }
+    fn secret_owners(&self) -> Vec<String> {
+        self.runtime
+            .subscriber_owners(crate::protocol::Stream::WifiSecret)
+    }
     fn finish(mut self) -> Result<()> {
         tokio::runtime::Handle::current().block_on(async {
             self.stop().await?;
@@ -120,6 +126,15 @@ impl Drop for Rig {
             task.abort();
         }
     }
+}
+/// An open-network target on the scripted access point.
+fn open_target() -> Result<crate::model::WifiConnectTarget> {
+    let mut target = crate::model::example_connect_target(false);
+    target.ap_path = Some(crate::model::NmObjectPath::parse(
+        "/org/freedesktop/NetworkManager/AccessPoint/1".into(),
+    )?);
+    target.security = Some(crate::model::Security::Open);
+    Ok(target)
 }
 struct Peer {
     io: BufReader<UnixStream>,
@@ -222,12 +237,7 @@ fn socket_matches_dbus_dispatch_and_keeps_owners_separate() -> Result<()> {
             let sub_b = b.subscribe("b", &["wifi.secret"])?;
             let rejected = b.request(json!({"op":"cancel","id":"foreign","request_id":sub_a}))?;
             assert_eq!(rejected["response"]["error"]["code"], "request-not-found");
-            assert_eq!(
-                rig.runtime
-                    .subscriber_owners(crate::protocol::Stream::WifiSecret)
-                    .len(),
-                2
-            );
+            assert_eq!(rig.secret_owners().len(), 2);
             let _: String = rig.dbus()?.call("Subscribe", &(vec!["wifi.secret"],))?;
             let handle = tokio::runtime::Handle::current();
             assert_eq!(
@@ -238,31 +248,16 @@ fn socket_matches_dbus_dispatch_and_keeps_owners_separate() -> Result<()> {
             let monitor =
                 shelllist_daemon_tokio::OwnerLossMonitor::new(rig.connection.inner().clone());
             handle.block_on(super::super::reconcile_owners(&monitor, &rig.runtime))?;
-            assert_eq!(
-                rig.runtime
-                    .subscriber_owners(crate::protocol::Stream::WifiSecret)
-                    .len(),
-                2
-            );
+            assert_eq!(rig.secret_owners().len(), 2);
             drop(a);
             // This synchronous query is intentionally outside Tokio's worker thread.
             for _ in 0..100 {
-                if rig
-                    .runtime
-                    .subscriber_owners(crate::protocol::Stream::WifiSecret)
-                    .len()
-                    == 1
-                {
+                if rig.secret_owners().len() == 1 {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
-            assert_eq!(
-                rig.runtime
-                    .subscriber_owners(crate::protocol::Stream::WifiSecret)
-                    .len(),
-                1
-            );
+            assert_eq!(rig.secret_owners().len(), 1);
             assert_eq!(b.call("network.connectivity", json!({}))?["ok"], true);
             assert_eq!(
                 b.request(json!({"op":"cancel","id":"owned","request_id":sub_b}))?["response"]["ok"],
@@ -286,18 +281,12 @@ fn quiet_connect_terminal_status_matches_native_event_without_replay() -> Result
             let rig = Rig::new([Outcome::Connected])?;
             let mut a = rig.peer()?;
             a.subscribe("owner", &["wifi.secret"])?;
-            let owner = rig
-                .runtime
-                .subscriber_owners(crate::protocol::Stream::WifiSecret)
-                .pop()
-                .context("socket owner")?;
-            let mut target = crate::model::example_connect_target(false);
-            target.ap_path = Some(crate::model::NmObjectPath::parse(
-                "/org/freedesktop/NetworkManager/AccessPoint/1".into(),
-            )?);
-            target.security = Some(crate::model::Security::Open);
-            let params =
-                crate::daemon_connect::DbusConnectTargetParams::for_target(target, None, None);
+            let owner = rig.secret_owners().pop().context("socket owner")?;
+            let params = crate::daemon_connect::DbusConnectTargetParams::for_target(
+                open_target()?,
+                None,
+                None,
+            );
             let started = a.call("wifi.connectTarget", serde_json::to_value(params)?)?;
             let id = started["data"]["result"]["request_id"]
                 .as_str()
@@ -348,20 +337,14 @@ fn disconnect_cancels_owned_connect_and_reconnect_never_replays_it() -> Result<(
             let mut a = rig.peer()?;
             let sub = a.subscribe("a", &["wifi.networks", "wifi.secret"])?;
             let baseline = a.baseline(&sub)?;
-            let owner = rig
-                .runtime
-                .subscriber_owners(crate::protocol::Stream::WifiSecret)
-                .pop()
-                .context("socket owner")?;
+            let owner = rig.secret_owners().pop().context("socket owner")?;
             let mut b = rig.peer()?;
             b.subscribe("b", &["wifi.secret"])?;
-            let mut target = crate::model::example_connect_target(false);
-            target.ap_path = Some(crate::model::NmObjectPath::parse(
-                "/org/freedesktop/NetworkManager/AccessPoint/1".into(),
-            )?);
-            target.security = Some(crate::model::Security::Open);
-            let params =
-                crate::daemon_connect::DbusConnectTargetParams::for_target(target, None, None);
+            let params = crate::daemon_connect::DbusConnectTargetParams::for_target(
+                open_target()?,
+                None,
+                None,
+            );
             let started = a.call("wifi.connectTarget", serde_json::to_value(params)?)?;
             assert_eq!(started["ok"], true, "{started}");
             let id = started["data"]["result"]["request_id"]

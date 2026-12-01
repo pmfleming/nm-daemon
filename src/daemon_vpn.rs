@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -121,22 +121,20 @@ fn run_vpn_worker(
     );
     events.phase("progress", "activating");
 
-    match Application::new(nm)
+    let result = Application::new(nm)
         .connect_vpn(selector, timeout, Some(cancellation))
-        .and_then(|result| nm.ensure_current_owner().map(|()| result))
-    {
-        Ok(result) if cancellation.load(Ordering::Relaxed) => {
-            let _ = Application::new(nm).disconnect_vpn(selector);
-            tracing::info!(%request_id, id = %result.vpn.id, "disconnected VPN that connected after cancellation");
-            events.cancelled("VPN activation was cancelled");
-        }
-        Ok(result) => events.succeeded(&result),
-        Err(error) => events.error(
-            &error,
-            ErrorOperation::VpnOperation,
-            "VPN activation was cancelled",
-        ),
-    }
+        .and_then(|result| nm.ensure_current_owner().map(|()| result));
+    let disconnect = |result: &crate::model::VpnActivationResult| {
+        let _ = Application::new(nm).disconnect_vpn(selector);
+        tracing::info!(%request_id, id = %result.vpn.id, "disconnected VPN that connected after cancellation");
+    };
+    events.finish(
+        result,
+        cancellation,
+        disconnect,
+        ErrorOperation::VpnOperation,
+        "VPN activation was cancelled",
+    );
 }
 
 #[cfg(test)]

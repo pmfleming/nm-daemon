@@ -243,7 +243,10 @@ async fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Client, Intent, Path, PortalWindow, Result, SystemTime, UNIX_EPOCH, Window,
+        browser_command, focus, windows,
+    };
     fn parse(url: &str, workspace: &str) -> Result<Intent> {
         Intent::parse(
             [
