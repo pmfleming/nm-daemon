@@ -54,7 +54,7 @@ async fn watch(connection: &Connection, runtime: &Arc<DaemonRuntime>) -> Result<
     let mut tick = tokio::time::interval(RETRY);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut owner = None;
-    let mut registration = Fuse::<BoxFuture<'static, Result<bool>>>::terminated();
+    let mut registration = Registration::terminated();
     let mut retry_at = tokio::time::Instant::now();
     loop {
         let completed = tokio::select! {
@@ -82,21 +82,32 @@ async fn watch(connection: &Connection, runtime: &Arc<DaemonRuntime>) -> Result<
             && !REGISTERED.load(Ordering::Acquire)
             && tokio::time::Instant::now() >= retry_at
         {
-            let connection = connection.clone();
-            let owner = owner.clone();
-            let runtime = Arc::clone(runtime);
-            registration = async move {
-                tokio::task::spawn_blocking(move || runtime.refresh_network_manager_scope())
-                    .await
-                    .context("refresh NetworkManager owner scope")??;
-                tokio::time::timeout(REGISTER_TIMEOUT, register_for_owner(&connection, &owner))
-                    .await
-                    .context("SecretAgent registration timed out")?
-            }
-            .boxed()
-            .fuse();
+            registration = start_registration(connection, owner, runtime);
         }
     }
+}
+
+type Registration = Fuse<BoxFuture<'static, Result<bool>>>;
+
+/// Refresh the owner-scoped NM state, then register with a bounded wait.
+fn start_registration(
+    connection: &Connection,
+    owner: &str,
+    runtime: &Arc<DaemonRuntime>,
+) -> Registration {
+    let connection = connection.clone();
+    let owner = owner.to_owned();
+    let runtime = Arc::clone(runtime);
+    async move {
+        tokio::task::spawn_blocking(move || runtime.refresh_network_manager_scope())
+            .await
+            .context("refresh NetworkManager owner scope")??;
+        tokio::time::timeout(REGISTER_TIMEOUT, register_for_owner(&connection, &owner))
+            .await
+            .context("SecretAgent registration timed out")?
+    }
+    .boxed()
+    .fuse()
 }
 
 fn registration_finished(owner: Option<&str>, result: Result<bool>) {

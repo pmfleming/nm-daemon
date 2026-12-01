@@ -173,19 +173,8 @@ pub(crate) enum ErrorSource {
 }
 
 #[derive(Debug)]
-pub(crate) enum DomainError {
-    Validation(DomainErrorContext),
-    Dbus(DomainErrorContext),
-    Io(DomainErrorContext),
-    Subprocess(DomainErrorContext),
-    Serialization(DomainErrorContext),
-    NetworkManager(DomainErrorContext),
-    Cancellation(DomainErrorContext),
-    Internal(DomainErrorContext),
-}
-
-#[derive(Debug)]
-pub(crate) struct DomainErrorContext {
+pub(crate) struct DomainError {
+    source_kind: ErrorSource,
     code: ErrorCode,
     operation: ErrorOperation,
     message: String,
@@ -200,32 +189,23 @@ impl DomainError {
         source_kind: ErrorSource,
         message: impl Into<String>,
     ) -> Self {
-        let context = DomainErrorContext {
+        Self {
+            source_kind,
             code,
             operation,
             message: message.into(),
             details: Map::new(),
             cause: None,
-        };
-        match source_kind {
-            ErrorSource::Validation => Self::Validation(context),
-            ErrorSource::Dbus => Self::Dbus(context),
-            ErrorSource::Io => Self::Io(context),
-            ErrorSource::Subprocess => Self::Subprocess(context),
-            ErrorSource::Serialization => Self::Serialization(context),
-            ErrorSource::NetworkManager => Self::NetworkManager(context),
-            ErrorSource::Cancellation => Self::Cancellation(context),
-            ErrorSource::Internal => Self::Internal(context),
         }
     }
 
     pub(crate) fn with_detail(mut self, key: impl Into<String>, value: impl Into<Value>) -> Self {
-        self.context_mut().details.insert(key.into(), value.into());
+        self.details.insert(key.into(), value.into());
         self
     }
 
     pub(crate) fn with_cause(mut self, cause: Error) -> Self {
-        self.context_mut().cause = Some(cause);
+        self.cause = Some(cause);
         self
     }
 
@@ -259,8 +239,8 @@ impl DomainError {
             report.source,
             message,
         );
-        error.context_mut().details = report.details;
-        error.context_mut().cause = Some(cause);
+        error.details = report.details;
+        error.cause = Some(cause);
         error
     }
 
@@ -318,58 +298,23 @@ impl DomainError {
     }
 
     pub(crate) fn code(&self) -> ErrorCode {
-        self.context().code
+        self.code
     }
 
     pub(crate) fn operation(&self) -> ErrorOperation {
-        self.context().operation
+        self.operation
     }
 
     pub(crate) fn source_kind(&self) -> ErrorSource {
-        match self {
-            Self::Validation(_) => ErrorSource::Validation,
-            Self::Dbus(_) => ErrorSource::Dbus,
-            Self::Io(_) => ErrorSource::Io,
-            Self::Subprocess(_) => ErrorSource::Subprocess,
-            Self::Serialization(_) => ErrorSource::Serialization,
-            Self::NetworkManager(_) => ErrorSource::NetworkManager,
-            Self::Cancellation(_) => ErrorSource::Cancellation,
-            Self::Internal(_) => ErrorSource::Internal,
-        }
+        self.source_kind
     }
 
     pub(crate) fn message(&self) -> &str {
-        &self.context().message
+        &self.message
     }
 
     pub(crate) fn details(&self) -> &Map<String, Value> {
-        &self.context().details
-    }
-
-    fn context(&self) -> &DomainErrorContext {
-        match self {
-            Self::Validation(context)
-            | Self::Dbus(context)
-            | Self::Io(context)
-            | Self::Subprocess(context)
-            | Self::Serialization(context)
-            | Self::NetworkManager(context)
-            | Self::Cancellation(context)
-            | Self::Internal(context) => context,
-        }
-    }
-
-    fn context_mut(&mut self) -> &mut DomainErrorContext {
-        match self {
-            Self::Validation(context)
-            | Self::Dbus(context)
-            | Self::Io(context)
-            | Self::Subprocess(context)
-            | Self::Serialization(context)
-            | Self::NetworkManager(context)
-            | Self::Cancellation(context)
-            | Self::Internal(context) => context,
-        }
+        &self.details
     }
 }
 
@@ -381,7 +326,7 @@ impl fmt::Display for DomainError {
 
 impl std::error::Error for DomainError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.context().cause.as_ref().map(|cause| cause.as_ref())
+        self.cause.as_ref().map(|cause| cause.as_ref())
     }
 }
 
@@ -437,7 +382,7 @@ pub(crate) fn ensure_domain(operation: ErrorOperation, error: Error) -> Error {
     let message = format!("{error:#}");
     let (code, source_kind) = classify_concrete_source(&error, operation);
     let mut domain = DomainError::new(code, operation, source_kind, message);
-    domain.context_mut().details = concrete_source_details(&error);
+    domain.details = concrete_source_details(&error);
     domain.with_cause(error).into()
 }
 

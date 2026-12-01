@@ -106,22 +106,28 @@ async fn focus(client: &Client, window: &Window, workspace: &str) -> Result<()> 
     .await
 }
 
-fn profile_and_lock() -> Result<(PathBuf, File)> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-    let runtime =
-        PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR required")?);
-    ensure!(runtime.is_absolute(), "runtime directory must be absolute");
-    let root = runtime.join("shelllist-captive-portal");
-    match std::fs::DirBuilder::new().mode(0o700).create(&root) {
+/// Create (or reuse) a 0700 directory, refusing symlinks and foreign owners.
+fn owned_dir(path: &Path, unsafe_message: &'static str) -> Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    match std::fs::DirBuilder::new().mode(0o700).create(path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e.into()),
     }
-    let metadata = std::fs::symlink_metadata(&root)?;
+    let metadata = std::fs::symlink_metadata(path)?;
     ensure!(
         metadata.is_dir() && metadata.uid() == rustix::process::geteuid().as_raw(),
-        "unsafe browser state directory"
+        unsafe_message
     );
+    Ok(())
+}
+fn profile_and_lock() -> Result<(PathBuf, File)> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let runtime =
+        PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR required")?);
+    ensure!(runtime.is_absolute(), "runtime directory must be absolute");
+    let root = runtime.join("shelllist-captive-portal");
+    owned_dir(&root, "unsafe browser state directory")?;
     // The retired shell helper used umask permissions. Tighten only our own directory.
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
     let lock = std::fs::OpenOptions::new()
@@ -130,22 +136,17 @@ fn profile_and_lock() -> Result<(PathBuf, File)> {
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
+        .custom_flags(
+            (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK)
+                .bits()
+                .cast_signed(),
+        )
         .open(root.join("lock"))?;
     ensure!(lock.metadata()?.is_file(), "unsafe browser lock");
     rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
         .context("portal browser helper busy")?;
     let profile = root.join("browser-profile");
-    match std::fs::DirBuilder::new().mode(0o700).create(&profile) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e.into()),
-    }
-    let metadata = std::fs::symlink_metadata(&profile)?;
-    ensure!(
-        metadata.is_dir() && metadata.uid() == rustix::process::geteuid().as_raw(),
-        "unsafe browser profile"
-    );
+    owned_dir(&profile, "unsafe browser profile")?;
     Ok((profile, lock))
 }
 fn browser_command(browser: &Path, profile: &Path, url: &str) -> Command {
@@ -192,24 +193,33 @@ async fn launch(intent: Intent, effect_started: &mut bool) -> Result<()> {
         .spawn()
         .context("start browser")?;
     *effect_started = true;
-    let observe = async {
-        loop {
-            if let Some(window) = windows(&client)
-                .await?
-                .into_iter()
-                .find(|w| !before.iter().any(|old| old.address == w.address))
-            {
-                return focus(&client, &window, &workspace).await;
-            }
-            if let Some(status) = child.try_wait()? {
-                ensure!(status.success(), "browser exited unsuccessfully");
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+    tokio::time::timeout(
+        Duration::from_secs(8),
+        focus_new_window(&client, &before, &workspace, &mut child),
+    )
+    .await
+    .context("browser window not observed; launch outcome uncertain")?
+}
+/// Wait for a portal window that did not exist before launch and focus it.
+async fn focus_new_window(
+    client: &Client,
+    before: &[Window],
+    workspace: &str,
+    child: &mut std::process::Child,
+) -> Result<()> {
+    loop {
+        if let Some(window) = windows(client)
+            .await?
+            .into_iter()
+            .find(|w| !before.iter().any(|old| old.address == w.address))
+        {
+            return focus(client, &window, workspace).await;
         }
-    };
-    tokio::time::timeout(Duration::from_secs(8), observe)
-        .await
-        .context("browser window not observed; launch outcome uncertain")?
+        if let Some(status) = child.try_wait()? {
+            ensure!(status.success(), "browser exited unsuccessfully");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 #[tokio::main(flavor = "current_thread")]
 async fn main() {

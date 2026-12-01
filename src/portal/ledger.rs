@@ -88,7 +88,9 @@ impl Ledger {
             .truncate(false)
             .mode(0o600)
             .custom_flags(
-                (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32,
+                (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK)
+                    .bits()
+                    .cast_signed(),
             )
             .open(parent.join("portal.lock"))?;
         ensure!(

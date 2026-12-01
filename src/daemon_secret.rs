@@ -379,30 +379,7 @@ fn wait_for_secret_response(
             "no frontend is subscribed to secret requests".into(),
         ));
     }
-    let (registration, displaced_request_id) =
-        register_pending(request, owners).or_else(|error| {
-            ensure_delivery_live(request)?;
-            Err(error)
-        })?;
-    if let Some(displaced_request_id) = displaced_request_id {
-        emit_secret_cancelled(runtime, &displaced_request_id);
-    }
-    // Publication and NM cancellation share the registry lock: a cancelled lookup
-    // cannot publish a prompt, nor can "requested" be queued after "cancelled".
-    with_pending_registry(|registry| {
-        if !registry.requests.contains_key(&request.id) || !request.live() {
-            return Err(SecretAgentError::UserCanceled(
-                "secret request cancelled before prompting".into(),
-            ));
-        }
-        emit_secret_requested(runtime, request);
-        Ok(())
-    })
-    .or_else(|error| {
-        ensure_delivery_live(request)?;
-        Err(error)
-    })?;
-
+    let registration = publish_prompt(runtime, request, owners)?;
     let response = receive_live_response(&registration, request).inspect_err(|_| {
         remove_pending(&request.id);
         emit_secret_retired(runtime, request);
@@ -412,6 +389,43 @@ fn wait_for_secret_response(
     }
     *save = apply_secret_response(&mut connection, request, response)?;
     Ok(connection)
+}
+
+/// Register the prompt for `owners` and announce it. A lost delivery owner
+/// outranks either step's own failure.
+fn publish_prompt(
+    runtime: &Weak<DaemonRuntime>,
+    request: &Arc<PendingSecretRequest>,
+    owners: Vec<String>,
+) -> SecretResult<PendingRegistration> {
+    let (registration, displaced_request_id) =
+        unless_delivery_lost(request, register_pending(request, owners))?;
+    if let Some(displaced_request_id) = displaced_request_id {
+        emit_secret_cancelled(runtime, &displaced_request_id);
+    }
+    // Publication and NM cancellation share the registry lock: a cancelled lookup
+    // cannot publish a prompt, nor can "requested" be queued after "cancelled".
+    let published = with_pending_registry(|registry| {
+        if !registry.requests.contains_key(&request.id) || !request.live() {
+            return Err(SecretAgentError::UserCanceled(
+                "secret request cancelled before prompting".into(),
+            ));
+        }
+        emit_secret_requested(runtime, request);
+        Ok(())
+    });
+    unless_delivery_lost(request, published)?;
+    Ok(registration)
+}
+
+fn unless_delivery_lost<T>(
+    request: &PendingSecretRequest,
+    result: SecretResult<T>,
+) -> SecretResult<T> {
+    result.or_else(|error| {
+        ensure_delivery_live(request)?;
+        Err(error)
+    })
 }
 
 fn emit_secret_retired(runtime: &Weak<DaemonRuntime>, request: &PendingSecretRequest) {

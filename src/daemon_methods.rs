@@ -302,3 +302,47 @@ fn forget_target(
             .into()
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROFILE_PATH: &str = "/org/freedesktop/NetworkManager/Settings/1";
+
+    #[test]
+    fn blank_selectors_are_absent_and_forget_needs_exactly_one_target() {
+        let selector = ActivateProfileParams {
+            uuid: Some("  ".into()),
+            path: Some(PROFILE_PATH.into()),
+            device: Some(String::new()),
+        }
+        .into_selector()
+        .unwrap();
+        assert_eq!(selector.uuid, None);
+        assert_eq!(selector.path.as_deref(), Some(PROFILE_PATH));
+        assert_eq!(selector.device, None);
+        assert!(ActivateProfileParams::default().into_selector().is_err());
+        let blank = DeactivateParams {
+            path: Some(" ".into()),
+            uuid: Some("\t".into()),
+        };
+        assert!(blank.into_selector().is_err());
+
+        let key = || Some("ssid-hex:4578616d706c65|security:personal".to_string());
+        let target = || connect_target_for_network_key("ssid-hex:4c6162", None).ok();
+        assert_eq!(forget_target(key(), None).unwrap().ssid.as_str(), "Example");
+        assert_eq!(
+            forget_target(None, target().map(Box::new))
+                .unwrap()
+                .ssid
+                .as_str(),
+            "Lab"
+        );
+        for (key, target) in [(key(), target()), (None, None), (Some("bad".into()), None)] {
+            let error = forget_target(key, target.map(Box::new)).unwrap_err();
+            let report =
+                crate::error::ErrorReport::from_error(&error, ErrorOperation::ProfileOperation);
+            assert_eq!(report.code, crate::error::ErrorCode::ValidationError);
+        }
+    }
+}

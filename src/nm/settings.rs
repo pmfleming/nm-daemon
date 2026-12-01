@@ -7,6 +7,7 @@ use super::{ConnectionSettings, DEVICE_IFACE, Nm, SETTINGS_CONNECTION_IFACE, own
 
 mod casting;
 mod profile_advanced;
+
 #[cfg(test)]
 mod profile_listing_tests;
 pub(crate) mod profile_secrets;
@@ -390,28 +391,22 @@ impl Nm {
         if access_point.active {
             // A network may have several compatible profiles. Retention and
             // other profile controls must target the one actually in use.
-            let active_profile = (|| -> Result<OwnedObjectPath> {
-                let active: OwnedObjectPath = self
-                    .proxy_path(&device.path, DEVICE_IFACE)?
-                    .get_property("ActiveConnection")?;
-                Ok(self
-                    .proxy_path(&active, super::ACTIVE_CONNECTION_IFACE)?
-                    .get_property("Connection")?)
-            })();
-            if let Ok(path) = active_profile
-                && let Some(candidate) = profiles_by_path.get(path.as_str())
-                && candidate.matcher.matches_access_point(access_point)
-            {
-                // Volatile active profiles need not be offered for activation.
-                profiles.retain(|profile| profile.path != path.as_str());
-                profiles.insert(0, candidate.profile.clone());
-            } else {
-                // Never offer destructive retention on a guessed active identity.
-                for profile in profiles {
-                    profile.remember = None;
-                }
-            }
+            let active = self
+                .device_active_profile(&device)
+                .ok()
+                .and_then(|path| profiles_by_path.get(path.as_str()))
+                .filter(|candidate| candidate.matcher.matches_access_point(access_point));
+            pin_active_profile(profiles, active.map(|candidate| &candidate.profile));
         }
+    }
+
+    fn device_active_profile(&self, device: &WifiDevice) -> Result<OwnedObjectPath> {
+        let active: OwnedObjectPath = self
+            .proxy_path(&device.path, DEVICE_IFACE)?
+            .get_property("ActiveConnection")?;
+        Ok(self
+            .proxy_path(&active, super::ACTIVE_CONNECTION_IFACE)?
+            .get_property("Connection")?)
     }
 
     fn available_connections_cached<'a>(
@@ -1223,6 +1218,25 @@ fn parse_bssid(value: &str) -> Option<Vec<u8>> {
 
 fn root_object_path() -> Result<OwnedObjectPath> {
     OwnedObjectPath::try_from("/").context("create root object path")
+}
+
+fn pin_active_profile(
+    profiles: &mut Vec<SavedWifiConnection>,
+    active: Option<&SavedWifiConnection>,
+) {
+    match active {
+        // Volatile active profiles need not be offered for activation.
+        Some(active) => {
+            profiles.retain(|profile| profile.path != active.path);
+            profiles.insert(0, active.clone());
+        }
+        // Never offer destructive retention on a guessed active identity.
+        None => {
+            for profile in profiles {
+                profile.remember = None;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
