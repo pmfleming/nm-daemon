@@ -2,11 +2,13 @@ use anyhow::{Context, Result};
 use clap::Parser;
 
 use crate::actions;
+use crate::application::Application;
 use crate::cli::{
     Cli, Command, DebugCommand, HotspotCommand, NetworkCommand, VpnCommand, WifiCommand,
 };
 use crate::logging;
 use crate::nm::Nm;
+use crate::protocol::Method;
 
 pub async fn run() -> Result<()> {
     crate::error::operation_result(crate::error::ErrorOperation::Initialize, run_inner().await)
@@ -81,10 +83,14 @@ fn run_command(command: Command) -> Result<()> {
 fn run_network_command(command: NetworkCommand) -> Result<()> {
     match command {
         NetworkCommand::Connectivity => with_nm(actions::print_connectivity_state),
-        NetworkCommand::Status => with_nm(actions::print_network_state),
-        NetworkCommand::Devices => with_nm(actions::print_network_devices),
-        NetworkCommand::Connections => with_nm(actions::print_network_connections),
-        NetworkCommand::Inventory => with_nm(actions::print_network_inventory),
+        NetworkCommand::Status => print_query(Method::NetworkState, |app| app.network_state()),
+        NetworkCommand::Devices => print_query(Method::NetworkDevices, |app| app.network_devices()),
+        NetworkCommand::Connections => {
+            print_query(Method::NetworkConnections, |app| app.network_connections())
+        }
+        NetworkCommand::Inventory => {
+            print_query(Method::NetworkInventory, |app| app.network_inventory())
+        }
         NetworkCommand::Activate(options) => {
             with_nm(|nm| actions::activate_network_profile(nm, &options))
         }
@@ -96,8 +102,8 @@ fn run_network_command(command: NetworkCommand) -> Result<()> {
 
 fn run_vpn_command(command: VpnCommand) -> Result<()> {
     match command {
-        VpnCommand::List => with_nm(actions::print_vpn_profiles),
-        VpnCommand::Status => with_nm(actions::print_vpn_status),
+        VpnCommand::List => print_query(Method::VpnList, |app| app.vpn_profiles()),
+        VpnCommand::Status => print_query(Method::VpnStatus, |app| app.vpn_status()),
         VpnCommand::Connect(options) => with_nm(|nm| actions::connect_vpn(nm, &options)),
         VpnCommand::Disconnect(options) => with_nm(|nm| actions::disconnect_vpn(nm, &options)),
     }
@@ -105,10 +111,12 @@ fn run_vpn_command(command: VpnCommand) -> Result<()> {
 
 fn run_hotspot_command(command: HotspotCommand) -> Result<()> {
     match command {
-        HotspotCommand::Capabilities => with_nm(actions::print_hotspot_capabilities),
-        HotspotCommand::Status => with_nm(actions::print_hotspot_status),
+        HotspotCommand::Capabilities => print_query(Method::HotspotCapabilities, |app| {
+            app.hotspot_capabilities()
+        }),
+        HotspotCommand::Status => print_query(Method::HotspotStatus, |app| app.hotspot_status()),
         HotspotCommand::Start(options) => with_nm(|nm| actions::start_hotspot(nm, &options)),
-        HotspotCommand::Stop => with_nm(actions::stop_hotspot),
+        HotspotCommand::Stop => print_query(Method::HotspotStop, |app| app.stop_hotspot()),
     }
 }
 
@@ -148,6 +156,13 @@ pub fn report_error(err: &anyhow::Error) {
         eprintln!("Error: {err:#}");
         eprintln!("Also failed to serialize API error response: {report_err:#}");
     }
+}
+
+fn print_query<T: serde::Serialize>(
+    method: Method,
+    query: impl FnOnce(&Application<'_>) -> Result<T>,
+) -> Result<()> {
+    with_nm(|nm| actions::print_query(nm, method, query))
 }
 
 fn with_nm<T>(f: impl FnOnce(&Nm) -> Result<T>) -> Result<T> {

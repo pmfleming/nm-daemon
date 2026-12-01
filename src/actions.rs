@@ -13,7 +13,7 @@ use crate::cli::{
 };
 use crate::error::{DomainError, ErrorCode, ErrorOperation, ErrorSource};
 use crate::model::{ActiveConnectionSelector, ProfileSelector, VpnSelector};
-use crate::model::{Ssid, WepKeyType, WifiConnectTarget};
+use crate::model::{NmObjectPath, Ssid, WepKeyType, WifiConnectTarget};
 use crate::nm::{HotspotRequest, Nm};
 use crate::output::{
     print_access_points_json, print_api_data, print_api_message, print_connect_failure,
@@ -202,19 +202,15 @@ pub(crate) fn print_connectivity_state(nm: &Nm) -> Result<()> {
     print_connectivity(&Application::new(nm).connectivity()?)
 }
 
-pub(crate) fn print_vpn_profiles(nm: &Nm) -> Result<()> {
-    print_method_data(Method::VpnList, &Application::new(nm).vpn_profiles()?)
-}
-
-pub(crate) fn print_vpn_status(nm: &Nm) -> Result<()> {
-    print_method_data(Method::VpnStatus, &Application::new(nm).vpn_status()?)
+fn vpn_selector(uuid: &Option<String>, path: &Option<NmObjectPath>) -> VpnSelector {
+    VpnSelector {
+        uuid: uuid.clone(),
+        path: path.as_ref().map(|path| path.as_str().to_string()),
+    }
 }
 
 pub(crate) fn connect_vpn(nm: &Nm, options: &VpnConnectOptions) -> Result<()> {
-    let selector = VpnSelector {
-        uuid: options.uuid.clone(),
-        path: options.path.as_ref().map(|path| path.as_str().to_string()),
-    };
+    let selector = vpn_selector(&options.uuid, &options.path);
     print_method_data(
         Method::VpnConnect,
         &Application::new(nm).connect_vpn(&selector, Duration::from_secs(options.timeout), None)?,
@@ -222,27 +218,10 @@ pub(crate) fn connect_vpn(nm: &Nm, options: &VpnConnectOptions) -> Result<()> {
 }
 
 pub(crate) fn disconnect_vpn(nm: &Nm, options: &VpnSelectOptions) -> Result<()> {
-    let selector = VpnSelector {
-        uuid: options.uuid.clone(),
-        path: options.path.as_ref().map(|path| path.as_str().to_string()),
-    };
+    let selector = vpn_selector(&options.uuid, &options.path);
     print_method_data(
         Method::VpnDisconnect,
         &Application::new(nm).disconnect_vpn(&selector)?,
-    )
-}
-
-pub(crate) fn print_hotspot_capabilities(nm: &Nm) -> Result<()> {
-    print_method_data(
-        Method::HotspotCapabilities,
-        &Application::new(nm).hotspot_capabilities()?,
-    )
-}
-
-pub(crate) fn print_hotspot_status(nm: &Nm) -> Result<()> {
-    print_method_data(
-        Method::HotspotStatus,
-        &Application::new(nm).hotspot_status()?,
     )
 }
 
@@ -259,35 +238,6 @@ pub(crate) fn start_hotspot(nm: &Nm, options: &HotspotStartOptions) -> Result<()
     print_method_data(
         Method::HotspotStart,
         &Application::new(nm).start_hotspot(&request, None)?,
-    )
-}
-
-pub(crate) fn stop_hotspot(nm: &Nm) -> Result<()> {
-    print_method_data(Method::HotspotStop, &Application::new(nm).stop_hotspot()?)
-}
-
-pub(crate) fn print_network_state(nm: &Nm) -> Result<()> {
-    print_method_data(Method::NetworkState, &Application::new(nm).network_state()?)
-}
-
-pub(crate) fn print_network_devices(nm: &Nm) -> Result<()> {
-    print_method_data(
-        Method::NetworkDevices,
-        &Application::new(nm).network_devices()?,
-    )
-}
-
-pub(crate) fn print_network_connections(nm: &Nm) -> Result<()> {
-    print_method_data(
-        Method::NetworkConnections,
-        &Application::new(nm).network_connections()?,
-    )
-}
-
-pub(crate) fn print_network_inventory(nm: &Nm) -> Result<()> {
-    print_method_data(
-        Method::NetworkInventory,
-        &Application::new(nm).network_inventory()?,
     )
 }
 
@@ -312,6 +262,15 @@ pub(crate) fn deactivate_network_connection(nm: &Nm, options: &DeactivateOptions
         Method::NetworkDeactivate,
         &Application::new(nm).deactivate_network_connection(&selector)?,
     )
+}
+
+/// Print one Application query as `method`'s API data.
+pub(crate) fn print_query<T: serde::Serialize>(
+    nm: &Nm,
+    method: Method,
+    query: impl FnOnce(&Application<'_>) -> Result<T>,
+) -> Result<()> {
+    print_method_data(method, &query(&Application::new(nm))?)
 }
 
 fn print_method_data<T: serde::Serialize + ?Sized>(method: Method, value: &T) -> Result<()> {
