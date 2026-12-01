@@ -161,9 +161,15 @@ fn preserve_secrets(
         .iter()
         .filter(|(name, data)| requires_secrets(name, data))
     {
-        let secrets: ConnectionSettings = proxy.call("GetSecrets", &(section,)).map_err(|_| {
-            anyhow::anyhow!("cannot preserve existing credentials; no update attempted")
-        })?;
+        let secrets: ConnectionSettings = proxy
+            .call_with_timeout(
+                "GetSecrets",
+                &(section,),
+                crate::sync_dbus::SECRETS_METHOD_TIMEOUT,
+            )
+            .map_err(|_| {
+                anyhow::anyhow!("cannot preserve existing credentials; no update attempted")
+            })?;
         // Reviewed NM versions perform exactly one internal settings update
         // per successful GetSecrets (even cache hits). An external edit adds
         // another increment and must abort; never adopt an arbitrary version.

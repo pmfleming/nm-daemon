@@ -13,6 +13,7 @@
 //! if a call is made from inside an async task, as zbus 5's blocking API did, so
 //! a misplaced call fails loudly instead of stalling a worker.
 use std::future::Future;
+use std::time::Duration;
 use std::{fmt, io};
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -40,6 +41,63 @@ pub(crate) fn is_no_runtime(error: &zbus::Error) -> bool {
     )
 }
 
+/// Every method call on a system connection gets an answer or this error.
+/// NetworkManager answers each call this daemon makes on its own (activation,
+/// scans and checkpoints all reply before the work they start finishes), and
+/// the request does not carry the interactive-authorization flag, so polkit
+/// never holds a reply for a prompt. 25 s is also the libdbus and GDBus
+/// default. Without it, a NetworkManager that is alive but no longer answering
+/// would hold every blocking lane in `Handle::block_on` forever.
+pub(crate) const METHOD_TIMEOUT: Duration = Duration::from_secs(25);
+
+/// NetworkManager forwards `Settings.Connection.GetSecrets` to secret agents
+/// and gives them 120 s, during which an agent may wait for a keyring unlock.
+pub(crate) const SECRETS_METHOD_TIMEOUT: Duration = Duration::from_secs(125);
+
+/// A method call got no reply within its timeout. Carried inside an
+/// `io::ErrorKind::TimedOut` error so every existing timeout check still
+/// matches; `error.rs` reports it as NetworkManager being unavailable.
+#[derive(Debug)]
+pub(crate) struct NoReply {
+    peer: &'static str,
+    timeout: Duration,
+}
+impl fmt::Display for NoReply {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} did not answer within {:?}", self.peer, self.timeout)
+    }
+}
+impl std::error::Error for NoReply {}
+
+pub(crate) fn is_no_reply(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<NoReply>())
+}
+
+/// Name the peer that stopped answering instead of zbus's bare "timed out".
+fn no_reply(error: zbus::Error, peer: &'static str, timeout: Option<Duration>) -> zbus::Error {
+    match (error, timeout) {
+        (zbus::Error::InputOutput(error), Some(timeout))
+            if error.kind() == io::ErrorKind::TimedOut && !is_no_reply(&error) =>
+        {
+            io::Error::new(io::ErrorKind::TimedOut, NoReply { peer, timeout }).into()
+        }
+        (error, _) => error,
+    }
+}
+
+fn no_reply_fdo(
+    error: zbus::fdo::Error,
+    peer: &'static str,
+    timeout: Option<Duration>,
+) -> zbus::fdo::Error {
+    match error {
+        zbus::fdo::Error::ZBus(error) => zbus::fdo::Error::ZBus(no_reply(error, peer, timeout)),
+        error => error,
+    }
+}
+
+const NETWORK_MANAGER: &str = "NetworkManager";
+
 fn current_runtime() -> zbus::Result<Handle> {
     Handle::try_current().map_err(|_| io::Error::other(NoRuntime).into())
 }
@@ -52,7 +110,9 @@ pub(crate) struct Connection {
 
 impl Connection {
     pub(crate) fn system() -> zbus::Result<Self> {
-        connection::Builder::system().build()
+        connection::Builder::system()
+            .method_timeout(METHOD_TIMEOUT)
+            .build()
     }
 
     pub(crate) fn inner(&self) -> &zbus::Connection {
@@ -69,6 +129,10 @@ impl Connection {
 
     pub(crate) fn server_guid(&self) -> &OwnedGuid {
         self.inner.server_guid()
+    }
+
+    fn method_timeout(&self) -> Option<Duration> {
+        self.inner.method_timeout()
     }
 }
 
@@ -108,14 +172,18 @@ impl<'a> Proxy<'a> {
     where
         T: DeserializeOwned + zbus::Type,
     {
-        self.runtime.block_on(self.inner.get_property(name))
+        self.runtime
+            .block_on(self.inner.get_property(name))
+            .map_err(|error| self.no_reply(error))
     }
 
     pub(crate) fn set_property<T>(&self, name: &str, value: T) -> zbus::fdo::Result<()>
     where
         T: Serialize + zbus::Type,
     {
-        self.runtime.block_on(self.inner.set_property(name, value))
+        self.runtime
+            .block_on(self.inner.set_property(name, value))
+            .map_err(|error| no_reply_fdo(error, NETWORK_MANAGER, self.method_timeout()))
     }
 
     pub(crate) fn call<'m, M, B, R>(&self, method: M, body: &B) -> zbus::Result<R>
@@ -125,7 +193,47 @@ impl<'a> Proxy<'a> {
         B: Serialize + zbus::DynamicType,
         R: for<'d> zbus::wire::DynamicDeserialize<'d>,
     {
-        self.runtime.block_on(self.inner.call(method, body))
+        self.runtime
+            .block_on(self.inner.call(method, body))
+            .map_err(|error| self.no_reply(error))
+    }
+
+    /// Call with `timeout` in place of the connection's method timeout, for the
+    /// few calls whose reply may legitimately take longer.
+    pub(crate) fn call_with_timeout<'m, M, B, R>(
+        &self,
+        method: M,
+        body: &B,
+        timeout: Duration,
+    ) -> zbus::Result<R>
+    where
+        M: TryInto<MemberName<'m>>,
+        M::Error: Into<zbus::Error>,
+        B: Serialize + zbus::DynamicType,
+        R: for<'d> zbus::wire::DynamicDeserialize<'d>,
+    {
+        // call_with_flags is the proxy call that the connection's timeout skips.
+        let call = self
+            .inner
+            .call_with_flags(method, zbus::proxy::MethodFlags::empty(), body);
+        self.runtime
+            .block_on(async {
+                match tokio::time::timeout(timeout, call).await {
+                    Ok(reply) => reply?.ok_or_else(|| {
+                        zbus::Error::Failure("method call returned no reply".into())
+                    }),
+                    Err(_) => Err(io::Error::from(io::ErrorKind::TimedOut).into()),
+                }
+            })
+            .map_err(|error| no_reply(error, NETWORK_MANAGER, Some(timeout)))
+    }
+
+    fn method_timeout(&self) -> Option<Duration> {
+        self.inner.connection().method_timeout()
+    }
+
+    fn no_reply(&self, error: zbus::Error) -> zbus::Error {
+        no_reply(error, NETWORK_MANAGER, self.method_timeout())
     }
 }
 
@@ -138,6 +246,10 @@ pub(crate) mod connection {
     impl Builder<'_> {
         pub(crate) fn system() -> Self {
             Self(zbus::connection::Builder::system())
+        }
+
+        pub(crate) fn method_timeout(self, timeout: std::time::Duration) -> Self {
+            Self(self.0.method_timeout(timeout))
         }
 
         /// The connection runs on the Tokio runtime current on this thread.
@@ -240,7 +352,11 @@ pub(crate) mod fdo {
             &self,
             name: BusName<'_>,
         ) -> zbus::fdo::Result<OwnedUniqueName> {
-            self.connection.block_on(self.inner.get_name_owner(name))
+            self.connection
+                .block_on(self.inner.get_name_owner(name))
+                .map_err(|error| {
+                    super::no_reply_fdo(error, "the D-Bus daemon", self.connection.method_timeout())
+                })
         }
     }
 }
@@ -365,10 +481,6 @@ mod test_support {
             Self(zbus::connection::Builder::address(address))
         }
 
-        pub(crate) fn method_timeout(self, timeout: std::time::Duration) -> Self {
-            Self(self.0.method_timeout(timeout))
-        }
-
         pub(crate) fn name<W>(self, name: W) -> Self
         where
             W: TryInto<WellKnownName<'a>>,
@@ -385,5 +497,118 @@ mod test_support {
         {
             Self(self.0.serve_at(path, iface))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::{Connection, Proxy};
+    use crate::error::{ErrorCode, ErrorOperation, ErrorReport, ensure_domain};
+
+    /// A NetworkManager that is alive but never answers, except `Slow`.
+    struct Unresponsive;
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager")]
+    impl Unresponsive {
+        async fn get_devices(&self) -> Vec<zbus::OwnedObjectPath> {
+            std::future::pending().await
+        }
+
+        async fn slow(&self) -> u32 {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            7
+        }
+
+        #[zbus(property)]
+        async fn version(&self) -> String {
+            std::future::pending().await
+        }
+    }
+
+    #[test]
+    fn an_unanswered_networkmanager_call_fails_as_unavailable() -> anyhow::Result<()> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?;
+        let _entered = runtime.enter();
+        let (server, client) = std::os::unix::net::UnixStream::pair()?;
+        server.set_nonblocking(true)?;
+        client.set_nonblocking(true)?;
+        let (_server, client) = runtime.block_on(async {
+            tokio::try_join!(
+                zbus::connection::Builder::unix_stream(server)
+                    .server(zbus::Guid::generate())
+                    .p2p()
+                    .unique_name(":1.0")
+                    .serve_at(crate::nm::NM_PATH, Unresponsive)
+                    .build(),
+                zbus::connection::Builder::unix_stream(client)
+                    .p2p()
+                    .method_timeout(Duration::from_millis(200))
+                    .build(),
+            )
+        })?;
+        let client = Connection::from_async(client)?;
+        let nm = crate::nm::Nm::with_connection_runner_destination_and_telemetry(
+            client.clone(),
+            crate::command::default_runner(),
+            ":1.0",
+            std::sync::Arc::new(crate::nl80211::UnavailableWirelessTelemetry),
+        )?;
+
+        let started = Instant::now();
+        let version = nm.version().unwrap_err();
+        let devices = nm.wifi_devices().unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        for (error, operation) in [
+            (version, ErrorOperation::Status),
+            (devices, ErrorOperation::Networks),
+        ] {
+            let report =
+                ErrorReport::from_error(&ensure_domain(operation, error), ErrorOperation::Unknown);
+            assert_eq!(report.code, ErrorCode::NetworkmanagerUnavailable);
+            assert!(
+                report
+                    .message
+                    .contains("NetworkManager did not answer within 200ms"),
+                "{}",
+                report.message
+            );
+            assert_eq!(report.details["io_kind"], "TimedOut");
+        }
+        // Outside NetworkManager operations the same failure stays a timeout.
+        let report = ErrorReport::from_error(
+            &ensure_domain(ErrorOperation::EmitEvent, nm.version().unwrap_err()),
+            ErrorOperation::Unknown,
+        );
+        assert_eq!(report.code, ErrorCode::Timeout);
+
+        // A per-call timeout replaces the connection's, in both directions.
+        let proxy = Proxy::new(
+            &client,
+            ":1.0",
+            crate::nm::NM_PATH,
+            "org.freedesktop.NetworkManager",
+        )?;
+        assert!(proxy.call::<_, _, u32>("Slow", &()).is_err());
+        assert_eq!(
+            proxy.call_with_timeout::<_, _, u32>("Slow", &(), Duration::from_secs(5))?,
+            7
+        );
+        let error = proxy
+            .call_with_timeout::<_, _, Vec<zbus::OwnedObjectPath>>(
+                "GetDevices",
+                &(),
+                Duration::from_millis(100),
+            )
+            .unwrap_err();
+        assert!(matches!(
+            &error,
+            zbus::Error::InputOutput(error) if super::is_no_reply(error)
+        ));
+        Ok(())
     }
 }

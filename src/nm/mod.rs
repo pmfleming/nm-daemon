@@ -189,9 +189,14 @@ impl Nm {
             return Ok(self.service_name.clone());
         }
         let bus = crate::sync_dbus::fdo::DBusProxy::new(&self.conn)?;
-        Ok(bus
-            .get_name_owner(self.service_name.as_str().try_into()?)?
-            .to_string())
+        let owner = bus
+            .get_name_owner(self.service_name.as_str().try_into()?)
+            .map_err(|error| match error {
+                // Keep transport failures, a timeout among them, classifiable.
+                zbus::fdo::Error::ZBus(error) => anyhow::Error::from(error),
+                error => error.into(),
+            })?;
+        Ok(owner.to_string())
     }
 
     pub(crate) fn destination(&self) -> &str {

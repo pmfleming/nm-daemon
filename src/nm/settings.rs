@@ -528,7 +528,11 @@ impl Nm {
     ) -> Result<ConnectionSettings> {
         let connection = self.proxy_path(path, SETTINGS_CONNECTION_IFACE)?;
         connection
-            .call("GetSecrets", &(setting_name,))
+            .call_with_timeout(
+                "GetSecrets",
+                &(setting_name,),
+                crate::sync_dbus::SECRETS_METHOD_TIMEOUT,
+            )
             .with_context(|| format!("GetSecrets {setting_name} for {path}"))
     }
 

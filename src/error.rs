@@ -568,6 +568,13 @@ fn zbus_error_code(error: &zbus::Error, operation: ErrorOperation) -> ErrorCode 
         {
             ErrorCode::NotFound
         }
+        // NetworkManager stopped answering: the same transient condition as it
+        // being absent, not an operation deadline that a caller may retry into.
+        zbus::Error::InputOutput(error)
+            if crate::sync_dbus::is_no_reply(error) && networkmanager_operation(operation) =>
+        {
+            ErrorCode::NetworkmanagerUnavailable
+        }
         zbus::Error::InputOutput(error) if error.kind() == io::ErrorKind::TimedOut => {
             ErrorCode::Timeout
         }
