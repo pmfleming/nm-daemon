@@ -3,78 +3,66 @@
 mod tests;
 use super::{DBUS_OBJECT_PATH, NmDaemonInterface};
 use anyhow::Result;
-use serde_json::Value;
-use shelllist_daemon_tokio::{JsonlListener, JsonlSocketConfig, LocalJsonlService, SocketSession};
+use shelllist_daemon_tokio::{
+    JsonlListener, JsonlSocketConfig, SocketSession, TextJsonlService, TextService,
+};
 use std::sync::Arc;
+use zbus::object_server::InterfaceRef;
 
+/// Parameters reach `call_owned` as the client's text and its reply text is
+/// written as is: the socket adds no JSON round trip of its own.
 pub(super) struct Service {
-    pub connection: zbus::Connection,
+    interface: InterfaceRef<NmDaemonInterface>,
 }
-impl LocalJsonlService for Service {
-    async fn call(&self, session: &SocketSession, method: &str, params: Value) -> Result<Value> {
-        let interface = self
-            .connection
+impl Service {
+    /// The interface must already be exported; it is resolved once, not per call.
+    pub(super) async fn new(connection: &zbus::Connection) -> Result<TextService<Self>> {
+        let interface = connection
             .object_server()
             .interface::<_, NmDaemonInterface>(DBUS_OBJECT_PATH)
             .await?;
-        let daemon = interface.get().await;
-        decode(
-            daemon
-                .call_owned(
-                    method,
-                    &params.to_string(),
-                    Some(session.owner().into()),
-                    session.clone().into(),
-                )
-                .await,
-        )
+        Ok(TextService(Self { interface }))
     }
-    async fn subscribe(&self, session: &SocketSession, streams: Vec<String>) -> Result<Value> {
-        let interface = self
-            .connection
-            .object_server()
-            .interface::<_, NmDaemonInterface>(DBUS_OBJECT_PATH)
-            .await?;
-        let daemon = interface.get().await;
-        decode(
-            daemon
-                .subscribe_owned(
-                    streams,
-                    Some(session.owner().into()),
-                    session.clone().into(),
-                )
-                .await,
-        )
+}
+impl TextJsonlService for Service {
+    async fn call(
+        &self,
+        session: &SocketSession,
+        method: &str,
+        params_json: &str,
+    ) -> Result<String> {
+        let daemon = self.interface.get().await;
+        Ok(daemon
+            .call_owned(
+                method,
+                params_json,
+                Some(session.owner().into()),
+                session.clone().into(),
+            )
+            .await)
     }
-    async fn cancel(&self, session: &SocketSession, id: &str) -> Result<Value> {
-        let interface = self
-            .connection
-            .object_server()
-            .interface::<_, NmDaemonInterface>(DBUS_OBJECT_PATH)
-            .await?;
-        let daemon = interface.get().await;
-        decode(
-            daemon
-                .cancel_owned(id, Some(session.owner().into()), session.clone().into())
-                .await,
-        )
+    async fn subscribe(&self, session: &SocketSession, streams: Vec<String>) -> Result<String> {
+        let daemon = self.interface.get().await;
+        Ok(daemon
+            .subscribe_owned(
+                streams,
+                Some(session.owner().into()),
+                session.clone().into(),
+            )
+            .await)
+    }
+    async fn cancel(&self, session: &SocketSession, id: &str) -> Result<String> {
+        let daemon = self.interface.get().await;
+        Ok(daemon
+            .cancel_owned(id, Some(session.owner().into()), session.clone().into())
+            .await)
     }
     async fn disconnected(&self, session: &SocketSession) {
-        if let Ok(interface) = self
-            .connection
-            .object_server()
-            .interface::<_, NmDaemonInterface>(DBUS_OBJECT_PATH)
-            .await
-        {
-            let daemon = interface.get().await;
-            // Idempotent, owner-scoped task cancellation, activation abort, health
-            // feedback and subscription cleanup. Also repeated after late work.
-            daemon.runtime.drop_owner(session.owner().into()).await;
-        }
+        let daemon = self.interface.get().await;
+        // Idempotent, owner-scoped task cancellation, activation abort, health
+        // feedback and subscription cleanup. Also repeated after late work.
+        daemon.runtime.drop_owner(session.owner().into()).await;
     }
-}
-fn decode(response: String) -> Result<Value> {
-    Ok(serde_json::from_str(&response)?)
 }
 
 pub(super) async fn listen(
@@ -86,7 +74,7 @@ pub(super) async fn listen(
     let listener = JsonlListener::bind(std::path::Path::new(&runtime), "nm-daemon").await?;
     listener
         .serve(
-            Arc::new(Service { connection }),
+            Arc::new(Service::new(&connection).await?),
             crate::client::NmCorrelation,
             JsonlSocketConfig::default(),
             stop,

@@ -7,7 +7,7 @@ use crate::test_support::{
     workflows::{FakeNm, Outcome, isolated},
 };
 use anyhow::{Context, ensure};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{collections::VecDeque, path::PathBuf, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -62,9 +62,7 @@ impl Rig {
     }
     async fn start(&mut self) -> Result<()> {
         let listener = JsonlListener::bind(&self.directory, "nm-daemon").await?;
-        let service = Arc::new(Service {
-            connection: self.connection.inner().clone(),
-        });
+        let service = Arc::new(Service::new(self.connection.inner()).await?);
         let (stop, stopped) = oneshot::channel();
         self.stop = Some(stop);
         self.task = Some(tokio::spawn(listener.serve(
