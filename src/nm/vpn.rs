@@ -220,8 +220,11 @@ impl Nm {
             specific_object: active.specific_object,
             devices: active.devices,
             activated_at_ms,
-            duration_ms: activated_at_ms
-                .map(|at| crate::cache::now_ms().saturating_sub(u128::from(at)) as u64),
+            duration_ms: activated_at_ms.map(|at| {
+                crate::deadline::saturating_ms(
+                    crate::cache::now_ms().saturating_sub(u128::from(at)),
+                )
+            }),
             default4: active.default4,
             default6: active.default6,
         }

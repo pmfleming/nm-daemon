@@ -1,7 +1,7 @@
 use anyhow::Result;
 use serde::Serialize;
 use serde_json::{Value, json};
-use shelllist_daemon_core::{ApiError, ApiIdentity, Correlation, wire::Event};
+use shelllist_daemon_core::{ApiError, Correlation, wire::Event};
 // Keep existing domain-worker signatures; this destination is transport-neutral.
 use shelllist_daemon_tokio::EventEmitter as SignalEmitter;
 
@@ -27,7 +27,7 @@ pub(crate) fn event_value(
         object.remove("request_id");
     }
     let mut envelope = Event::new(
-        ApiIdentity::new(crate::output::API_PROTOCOL, crate::output::API_VERSION),
+        crate::output::API,
         stream.as_str(),
         event,
         request_id.map_or(Correlation::None, Correlation::Request),
@@ -46,7 +46,7 @@ pub(crate) fn subscription_event_value(
     data: Value,
 ) -> Value {
     Event::new(
-        ApiIdentity::new(crate::output::API_PROTOCOL, crate::output::API_VERSION),
+        crate::output::API,
         stream.as_str(),
         event,
         Correlation::Subscription(subscription_id),

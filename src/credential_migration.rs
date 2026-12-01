@@ -92,24 +92,17 @@ async fn discard_on(
         !uuid.is_empty() && !setting.is_empty() && !key.is_empty(),
         "exact item identity is required"
     );
-    let bus = zbus::fdo::DBusProxy::new(connection).await?;
-    let owner = bus.get_name_owner(SECRET.try_into()?).await?.to_string();
-    let service = Proxy::new(
-        connection,
-        owner.as_str(),
-        "/org/freedesktop/secrets",
-        "org.freedesktop.Secret.Service",
-    )
-    .await?;
+    let provider = SecretProvider::pin(connection).await?;
+    let owner = &provider.owner;
     let expected = HashMap::from([
         ("application", "nm-daemon"),
         ("uuid", uuid),
         ("setting", setting),
         ("key", key),
     ]);
-    let search = async || -> Result<(Vec<OwnedObjectPath>, Vec<OwnedObjectPath>)> {
-        service
-            .call("SearchItems", &(&expected,))
+    let search = async || {
+        provider
+            .search(&expected)
             .await
             .map_err(|_| anyhow::anyhow!("legacy metadata search failed"))
     };
@@ -127,8 +120,7 @@ async fn discard_on(
         .await?;
     let snapshot = checked_item(&item, &expected).await?;
     anyhow::ensure!(
-        checked_item(&item, &expected).await? == snapshot
-            && bus.get_name_owner(SECRET.try_into()?).await?.as_str() == owner,
+        checked_item(&item, &expected).await? == snapshot && provider.still_owner().await?,
         "item/provider changed; no deletion attempted"
     );
     let prompt: OwnedObjectPath = item.call("Delete", &()).await.map_err(|_| {
@@ -141,10 +133,56 @@ async fn discard_on(
     let (unlocked, locked) = search().await?;
     anyhow::ensure!(
         !unlocked.iter().chain(&locked).any(|p| p.as_str() == path)
-            && bus.get_name_owner(SECRET.try_into()?).await?.as_str() == owner,
+            && provider.still_owner().await?,
         "deletion outcome unconfirmed; re-inventory before retrying"
     );
     Ok(())
+}
+
+type SearchResult = (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>);
+
+/// The Secret Service owner at first contact, pinned so every later step can
+/// fence a provider replacement. Never activates an absent provider.
+struct SecretProvider<'c> {
+    bus: zbus::fdo::DBusProxy<'c>,
+    owner: String,
+    service: Proxy<'c>,
+}
+
+impl<'c> SecretProvider<'c> {
+    async fn pin(connection: &'c Connection) -> Result<Self> {
+        let bus = zbus::fdo::DBusProxy::new(connection).await?;
+        let owner = bus.get_name_owner(SECRET.try_into()?).await?.to_string();
+        let service = Proxy::new(
+            connection,
+            owner.clone(),
+            "/org/freedesktop/secrets",
+            "org.freedesktop.Secret.Service",
+        )
+        .await?;
+        Ok(Self {
+            bus,
+            owner,
+            service,
+        })
+    }
+
+    async fn still_owner(&self) -> Result<bool> {
+        Ok(self.bus.get_name_owner(SECRET.try_into()?).await?.as_str() == self.owner)
+    }
+
+    /// (unlocked, locked) item paths matching every attribute.
+    async fn search(&self, attributes: &HashMap<&str, &str>) -> zbus::Result<SearchResult> {
+        self.service.call("SearchItems", &(attributes,)).await
+    }
+
+    async fn search_app(&self, uuid: Option<&str>) -> Result<SearchResult> {
+        let mut attributes = HashMap::from([("application", "nm-daemon")]);
+        if let Some(uuid) = uuid {
+            attributes.insert("uuid", uuid);
+        }
+        Ok(self.search(&attributes).await?)
+    }
 }
 
 /// The entire metadata snapshot must remain stable, not only the four identity
@@ -247,40 +285,11 @@ async fn legacy_inventory(profiles: &mut [Profile]) -> Result<Legacy> {
 }
 
 async fn legacy_inventory_on(connection: &Connection, profiles: &mut [Profile]) -> Result<Legacy> {
-    let bus = zbus::fdo::DBusProxy::new(connection).await?;
-    // Do not activate an absent provider during inventory.
-    let owner = bus.get_name_owner(SECRET.try_into()?).await?.to_string();
-    let service = Proxy::new(
-        connection,
-        owner.as_str(),
-        "/org/freedesktop/secrets",
-        "org.freedesktop.Secret.Service",
-    )
-    .await?;
-    let search =
-        async |uuid: Option<&str>| -> Result<(Vec<OwnedObjectPath>, Vec<OwnedObjectPath>)> {
-            let mut attributes = HashMap::from([("application", "nm-daemon")]);
-            if let Some(uuid) = uuid {
-                attributes.insert("uuid", uuid);
-            }
-            Ok(service.call("SearchItems", &(attributes,)).await?)
-        };
-    let (unlocked, locked) = search(None).await?;
-    let mut items = HashMap::new();
-    for (path, locked) in unlocked
-        .into_iter()
-        .map(|p| (p, false))
-        .chain(locked.into_iter().map(|p| (p, true)))
-    {
-        let item = legacy_item(connection, &owner, &path, locked).await?;
-        anyhow::ensure!(
-            items.insert(path, item).is_none(),
-            "duplicate legacy item identity"
-        );
-    }
+    let provider = SecretProvider::pin(connection).await?;
+    let mut items = legacy_items(connection, &provider).await?;
     let mut associations = Vec::with_capacity(profiles.len());
     for profile in profiles.iter() {
-        let (unlocked, locked) = search(Some(&profile.uuid)).await?;
+        let (unlocked, locked) = provider.search_app(Some(&profile.uuid)).await?;
         let mut paths = Vec::new();
         for path in unlocked.into_iter().chain(locked) {
             let item = items
@@ -292,10 +301,7 @@ async fn legacy_inventory_on(connection: &Connection, profiles: &mut [Profile]) 
         paths.sort();
         associations.push(paths);
     }
-    anyhow::ensure!(
-        bus.get_name_owner(SECRET.try_into()?).await?.as_str() == owner,
-        "provider replaced"
-    );
+    anyhow::ensure!(provider.still_owner().await?, "provider replaced");
     // Publish only after every query and the owner fence succeeds. Otherwise the
     // caller's unavailable Legacy result must not expose partially linked profiles.
     for (profile, paths) in profiles.iter_mut().zip(associations) {
@@ -308,6 +314,26 @@ async fn legacy_inventory_on(connection: &Connection, profiles: &mut [Profile]) 
         error: None,
         items,
     })
+}
+
+async fn legacy_items(
+    connection: &Connection,
+    provider: &SecretProvider<'_>,
+) -> Result<HashMap<OwnedObjectPath, LegacyItem>> {
+    let (unlocked, locked) = provider.search_app(None).await?;
+    let mut items = HashMap::new();
+    for (path, locked) in unlocked
+        .into_iter()
+        .map(|p| (p, false))
+        .chain(locked.into_iter().map(|p| (p, true)))
+    {
+        let item = legacy_item(connection, &provider.owner, &path, locked).await?;
+        anyhow::ensure!(
+            items.insert(path, item).is_none(),
+            "duplicate legacy item identity"
+        );
+    }
+    Ok(items)
 }
 
 async fn legacy_item(

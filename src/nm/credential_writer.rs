@@ -86,21 +86,7 @@ impl Nm {
         block_autoconnect: bool,
     ) -> Result<()> {
         let proxy = self.proxy_path(&edit.path, SETTINGS_CONNECTION_IFACE)?;
-        ensure!(
-            self.current_owner()? == edit.owner && self.destination() == edit.owner,
-            "NetworkManager changed; edit cancelled"
-        );
-        ensure!(
-            proxy.get_property::<u64>("VersionId")? == edit.version,
-            "profile changed; edit cancelled"
-        );
-        ensure!(
-            edit.settings
-                .get("connection")
-                .and_then(|s| setting::<&str>(s, "uuid"))
-                == Some(edit.uuid.as_str()),
-            "profile identity changed; edit cancelled"
-        );
+        self.ensure_edit_current(&proxy, &edit)?;
         validate_policy_changes(&edit.original, &edit.settings)?;
         if has_secrets(&edit.settings) || edit.explicit_remember {
             let running: String = self.root_proxy().get_property("Version")?;
@@ -111,22 +97,7 @@ impl Nm {
             preserve_secrets(&mut edit.settings, &mut edit.version, &proxy)?;
         }
         if edit.explicit_remember {
-            // Explicit opt-in may retain cached one-time credentials. Never change
-            // ownership or NOT_REQUIRED, nor invent a missing optional credential.
-            for (section, key, _) in crate::network_credentials::values(&edit.settings)? {
-                let old = flags(&edit.settings, &section, &key)?;
-                ensure!(
-                    old & AGENT_OWNED == 0,
-                    "agent-owned credentials require explicit migration"
-                );
-                edit.settings
-                    .get_mut(&section)
-                    .context("secret setting missing")?
-                    .insert(
-                        crate::network_credentials::flags_key(&key),
-                        owned_value(old & !NOT_SAVED)?,
-                    );
-            }
+            promote_cached_credentials(&mut edit.settings)?;
         }
         ensure!(
             self.current_owner()? == edit.owner
@@ -147,6 +118,46 @@ impl Nm {
         );
         Ok(())
     }
+
+    /// The edit still targets the pinned NM owner, profile version and UUID.
+    fn ensure_edit_current(&self, proxy: &Proxy<'_>, edit: &ProfileEdit) -> Result<()> {
+        ensure!(
+            self.current_owner()? == edit.owner && self.destination() == edit.owner,
+            "NetworkManager changed; edit cancelled"
+        );
+        ensure!(
+            proxy.get_property::<u64>("VersionId")? == edit.version,
+            "profile changed; edit cancelled"
+        );
+        ensure!(
+            edit.settings
+                .get("connection")
+                .and_then(|s| setting::<&str>(s, "uuid"))
+                == Some(edit.uuid.as_str()),
+            "profile identity changed; edit cancelled"
+        );
+        Ok(())
+    }
+}
+
+/// Explicit opt-in may retain cached one-time credentials. Never change
+/// ownership or NOT_REQUIRED, nor invent a missing optional credential.
+fn promote_cached_credentials(settings: &mut ConnectionSettings) -> Result<()> {
+    for (section, key, _) in crate::network_credentials::values(settings)? {
+        let old = flags(settings, &section, &key)?;
+        ensure!(
+            old & AGENT_OWNED == 0,
+            "agent-owned credentials require explicit migration"
+        );
+        settings
+            .get_mut(&section)
+            .context("secret setting missing")?
+            .insert(
+                crate::network_credentials::flags_key(&key),
+                owned_value(old & !NOT_SAVED)?,
+            );
+    }
+    Ok(())
 }
 
 fn preserve_secrets(

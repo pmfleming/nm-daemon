@@ -66,53 +66,58 @@ impl StatusObservations {
 
     pub(crate) fn observe(&self, mut read: impl FnMut() -> Result<Value>) -> Result<Value> {
         let _capture = recover_lock(&self.capture, "status capture");
-        let mut attempts = 0;
-        let (mut state, mut value) = loop {
-            attempts += 1;
+        for _ in 0..MAX_READ_ATTEMPTS {
             let generation = recover_lock(&self.state, "status observation").generation;
-            let mut value = match read() {
-                Ok(value) => value,
-                Err(error) => {
-                    tracing::warn!(error = %crate::error::err_chain(&error), "Wi-Fi status unavailable");
-                    json!({"available": false})
-                }
-            };
-            if value.get("available").is_none() {
-                value["available"] = json!(true);
-            }
-            let state = recover_lock(&self.state, "status observation");
+            let value = read_status(&mut read);
+            let mut state = recover_lock(&self.state, "status observation");
             if generation == state.generation {
-                break (state, value);
+                return Ok(state.publish(value));
             }
             // A change landed during the read: read once more, still under the
             // capture lock, before asking the caller to.
-            if attempts == MAX_READ_ATTEMPTS {
-                return Err(DomainError::conflict(
-                    ErrorOperation::Status,
-                    "Wi-Fi status changed during observation; read current state again",
-                )
-                .into());
-            }
-        };
-        if state.value.as_ref() != Some(&value) {
-            if state.revision == MAX_REVISION {
-                state.previous_epoch = Some(std::mem::replace(
-                    &mut state.epoch,
+        }
+        Err(DomainError::conflict(
+            ErrorOperation::Status,
+            "Wi-Fi status changed during observation; read current state again",
+        )
+        .into())
+    }
+}
+
+fn read_status(read: &mut impl FnMut() -> Result<Value>) -> Value {
+    let mut value = read().unwrap_or_else(|error| {
+        tracing::warn!(error = %crate::error::err_chain(&error), "Wi-Fi status unavailable");
+        json!({"available": false})
+    });
+    if value.get("available").is_none() {
+        value["available"] = json!(true);
+    }
+    value
+}
+
+impl State {
+    /// Stamp `value` with its publication identity, advancing the revision
+    /// (and rolling the epoch at the JSON-safe limit) only when it changed.
+    fn publish(&mut self, mut value: Value) -> Value {
+        if self.value.as_ref() != Some(&value) {
+            if self.revision == MAX_REVISION {
+                self.previous_epoch = Some(std::mem::replace(
+                    &mut self.epoch,
                     uuid::Uuid::new_v4().to_string(),
                 ));
-                state.revision = 0;
+                self.revision = 0;
             }
-            state.revision += 1;
-            state.value = Some(value.clone());
+            self.revision += 1;
+            self.value = Some(value.clone());
         }
         value["_publication"] = json!({
-            "epoch": state.epoch,
-            "revision": state.revision,
+            "epoch": self.epoch,
+            "revision": self.revision,
         });
-        if let Some(previous) = &state.previous_epoch {
+        if let Some(previous) = &self.previous_epoch {
             value["_publication"]["previous_epoch"] = json!(previous);
         }
-        Ok(value)
+        value
     }
 }
 

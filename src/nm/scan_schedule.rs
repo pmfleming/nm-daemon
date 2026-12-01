@@ -219,8 +219,8 @@ pub(super) fn rate_limit_wait(
 ) -> Duration {
     let since_scan = (last_scan_ms >= 0)
         .then(|| boottime_ms.saturating_sub(last_scan_ms))
-        .filter(|elapsed| *elapsed >= 0)
-        .map(|elapsed| Duration::from_millis(elapsed as u64));
+        .and_then(|elapsed| u64::try_from(elapsed).ok())
+        .map(Duration::from_millis);
     let since_request = last_request.map(|at| now.saturating_duration_since(at));
     [since_scan, since_request]
         .into_iter()

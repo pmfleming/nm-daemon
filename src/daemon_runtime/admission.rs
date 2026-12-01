@@ -63,7 +63,7 @@ impl From<ConnectAdmission> for DomainError {
                 ConnectFailureReason::WrongPassword,
                 "NetworkManager is temporarily ignoring this access point after a failed password",
             )
-            .with_detail("retry_after_ms", delay.as_millis() as u64),
+            .with_detail("retry_after_ms", crate::deadline::duration_ms(delay)),
         }
     }
 }

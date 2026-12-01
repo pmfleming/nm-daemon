@@ -965,7 +965,7 @@ fn validate_request_timeout(
             ),
         )
         .with_detail("field", field)
-        .with_detail("max_ms", REQUEST_TIMEOUT_MAX.as_millis() as u64)
+        .with_detail("max_ms", crate::deadline::duration_ms(REQUEST_TIMEOUT_MAX))
         .into());
     }
     Ok(())

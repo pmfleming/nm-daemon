@@ -555,19 +555,11 @@ fn json_source_details(error: &serde_json::Error) -> Map<String, Value> {
 }
 
 fn zbus_error_code(error: &zbus::Error, operation: ErrorOperation) -> ErrorCode {
+    let name = dbus_error_name(error);
+    let name = name.as_deref();
     match error {
-        _ if dbus_error_name(error)
-            .as_deref()
-            .is_some_and(dbus_name_is_authorization) =>
-        {
-            ErrorCode::AuthorizationRequired
-        }
-        _ if dbus_error_name(error)
-            .as_deref()
-            .is_some_and(dbus_name_is_not_found) =>
-        {
-            ErrorCode::NotFound
-        }
+        _ if name.is_some_and(dbus_name_is_authorization) => ErrorCode::AuthorizationRequired,
+        _ if name.is_some_and(dbus_name_is_not_found) => ErrorCode::NotFound,
         // NetworkManager stopped answering: the same transient condition as it
         // being absent, not an operation deadline that a caller may retry into.
         zbus::Error::InputOutput(error)

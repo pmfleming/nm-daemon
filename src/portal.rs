@@ -44,10 +44,7 @@ pub(crate) fn invalid(message: &str) -> anyhow::Error {
 }
 
 pub(crate) fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
+    crate::deadline::saturating_ms(crate::cache::now_ms())
 }
 
 // Reject credentials, control characters, browser pseudo-schemes and parser repairs.

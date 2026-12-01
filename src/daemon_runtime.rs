@@ -352,7 +352,7 @@ impl DaemonRuntime {
                 "request_id": request_id,
                 "status": "running",
                 "stream": task.kind.stream(),
-                "elapsed_ms": task.started.elapsed().as_millis() as u64,
+                "elapsed_ms": crate::deadline::duration_ms(task.started.elapsed()),
                 "event": task.progress,
                 "operation_revision": task.observation_revision,
                 "cancellation_requested": task.cancellation.load(Ordering::Acquire),

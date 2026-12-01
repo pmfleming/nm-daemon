@@ -57,26 +57,37 @@ pub(crate) fn values(settings: &ConnectionSettings) -> Result<Vec<(String, Strin
 pub(crate) fn public_settings(settings: &ConnectionSettings) -> Result<ConnectionSettings> {
     let mut public = settings.clone();
     for (section, data) in &mut public {
-        let metadata = match section.as_str() {
-            "vpn" => Some("secrets"),
-            "connection" => Some("timestamp"),
-            "802-11-wireless" => Some("seen-bssids"),
-            _ => None,
-        };
+        let metadata = observation_metadata_key(section);
         for key in known_keys(section).iter().copied().chain(metadata) {
             data.remove(key);
         }
-        if section == "wireguard"
-            && let Some(value) = data.remove("peers")
-        {
-            let mut peers: Vec<HashMap<String, OwnedVariant>> = value.try_into()?;
-            for peer in &mut peers {
-                peer.remove("preshared-key");
-            }
-            data.insert("peers".into(), owned_value(peers)?);
+        if section == "wireguard" {
+            strip_peer_preshared_keys(data)?;
         }
     }
     Ok(public)
+}
+
+/// NM-maintained observation state stored beside user policy.
+fn observation_metadata_key(section: &str) -> Option<&'static str> {
+    match section {
+        "vpn" => Some("secrets"),
+        "connection" => Some("timestamp"),
+        "802-11-wireless" => Some("seen-bssids"),
+        _ => None,
+    }
+}
+
+fn strip_peer_preshared_keys(data: &mut HashMap<String, OwnedVariant>) -> Result<()> {
+    let Some(value) = data.remove("peers") else {
+        return Ok(());
+    };
+    let mut peers: Vec<HashMap<String, OwnedVariant>> = value.try_into()?;
+    for peer in &mut peers {
+        peer.remove("preshared-key");
+    }
+    data.insert("peers".into(), owned_value(peers)?);
+    Ok(())
 }
 pub(crate) fn known_keys(section: &str) -> &'static [&'static str] {
     match section {

@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::deadline::{duration_ms, saturating_ms};
 use crate::model::{
     AccessPoint, Bssid, ConnectEnginePath, ConnectFailureReason, ConnectionDetails, InterfaceName,
     NetworkEntry, NetworkSnapshotMetadata, NetworkSnapshotSource, NmObjectPath, WifiConnectTarget,
@@ -68,17 +69,12 @@ pub(crate) struct CachedSnapshot<T = Vec<AccessPoint>> {
 
 impl CachedSnapshot {
     pub(crate) fn metadata(&self, refresh_requested: bool) -> NetworkSnapshotMetadata {
-        let age_ms = now_ms()
-            .saturating_sub(self.updated_at_ms)
-            .min(u128::from(u64::MAX)) as u64;
+        let age_ms = saturating_ms(now_ms().saturating_sub(self.updated_at_ms));
         NetworkSnapshotMetadata {
             source: NetworkSnapshotSource::Cache,
             updated_at_ms: self.updated_at_ms,
             age_ms,
-            stale: age_ms
-                > crate::generated::NETWORK_SNAPSHOT_STALE_AFTER
-                    .as_millis()
-                    .min(u128::from(u64::MAX)) as u64,
+            stale: age_ms > duration_ms(crate::generated::NETWORK_SNAPSHOT_STALE_AFTER),
             scanning: self.scanning,
             refresh_requested,
         }

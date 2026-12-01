@@ -2,6 +2,15 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
+/// Milliseconds as a JSON-friendly `u64`, saturating instead of wrapping.
+pub(crate) fn saturating_ms(millis: u128) -> u64 {
+    u64::try_from(millis).unwrap_or(u64::MAX)
+}
+
+pub(crate) fn duration_ms(duration: Duration) -> u64 {
+    saturating_ms(duration.as_millis())
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Deadline(Instant);
 

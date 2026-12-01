@@ -102,12 +102,7 @@ struct NmDaemonInterface {
 impl NmDaemonInterface {
     fn new(runtime: Arc<DaemonRuntime>, tokio: &tokio::runtime::Handle) -> Self {
         Self {
-            boundary: shelllist_daemon_tokio::ServiceBoundary::new(
-                shelllist_daemon_core::ApiIdentity::new(
-                    crate::output::API_PROTOCOL,
-                    crate::output::API_VERSION,
-                ),
-            ),
+            boundary: shelllist_daemon_tokio::ServiceBoundary::new(crate::output::API),
             runtime,
             requests: Arc::new(shelllist_daemon_tokio::BlockingLane::start(
                 tokio,
@@ -207,41 +202,71 @@ impl NmDaemonInterface {
         match self
             .controls
             .call_async(move || {
-                let outcome = runtime.cancel(&request_id, owner.as_deref());
-                if outcome.subscription {
-                    crate::daemon_event::emit_subscription_event_nonfatal(
-                        &emitter,
-                        Stream::DaemonSubscription,
-                        &request_id,
-                        "cancelled",
-                        json!({ "found": true }),
-                    );
-                }
-                if outcome.task || !outcome.found() {
-                    emit_json_event_nonfatal(
-                        &emitter,
-                        Stream::DaemonRequest,
-                        Some(&request_id),
-                        "cancelled",
-                        json!({ "request_id": request_id, "found": outcome.task }),
-                    );
-                }
-                let api = shelllist_daemon_core::ApiIdentity::new(crate::output::API_PROTOCOL, crate::output::API_VERSION);
-                if outcome.found() {
-                    shelllist_daemon_core::success(api, json!({"cancelled": request_id, "kind": if outcome.subscription {"subscription"} else {"operation"}, "cancellation_requested": true}))
-                } else {
-                    shelllist_daemon_core::error(api, shelllist_daemon_core::ApiError::new("request-not-found", "Request is unknown or belongs to another owner"))
-                }
+                cancel_and_announce(&runtime, &request_id, owner.as_deref(), &emitter)
             })
             .await
         {
             Ok(response) => admitted.encode(&response),
             Err(error) => {
                 tracing::warn!(%error, "D-Bus cancellation task failed");
-                shelllist_daemon_core::error(shelllist_daemon_core::ApiIdentity::new(crate::output::API_PROTOCOL, crate::output::API_VERSION), shelllist_daemon_core::ApiError::new("outcome-unknown", "Cancellation acknowledgement unavailable")).to_string()
+                shelllist_daemon_core::error(
+                    crate::output::API,
+                    shelllist_daemon_core::ApiError::new(
+                        "outcome-unknown",
+                        "Cancellation acknowledgement unavailable",
+                    ),
+                )
+                .to_string()
             }
         }
     }
+}
+
+/// Cancel an owned request or subscription and announce it on the matching
+/// stream; an unknown ID is still answered on the request stream.
+fn cancel_and_announce(
+    runtime: &DaemonRuntime,
+    request_id: &str,
+    owner: Option<&str>,
+    emitter: &EventEmitter<'static>,
+) -> serde_json::Value {
+    let outcome = runtime.cancel(request_id, owner);
+    if outcome.subscription {
+        crate::daemon_event::emit_subscription_event_nonfatal(
+            emitter,
+            Stream::DaemonSubscription,
+            request_id,
+            "cancelled",
+            json!({ "found": true }),
+        );
+    }
+    if outcome.task || !outcome.found() {
+        emit_json_event_nonfatal(
+            emitter,
+            Stream::DaemonRequest,
+            Some(request_id),
+            "cancelled",
+            json!({ "request_id": request_id, "found": outcome.task }),
+        );
+    }
+    if !outcome.found() {
+        return shelllist_daemon_core::error(
+            crate::output::API,
+            shelllist_daemon_core::ApiError::new(
+                "request-not-found",
+                "Request is unknown or belongs to another owner",
+            ),
+        );
+    }
+    let kind = if outcome.subscription {
+        "subscription"
+    } else {
+        "operation"
+    };
+    shelllist_daemon_core::success(
+        crate::output::API,
+        json!({"cancelled": request_id, "kind": kind, "cancellation_requested": true}),
+    )
 }
 
 #[zbus::interface(name = "org.laufan.NmDaemon2")]
@@ -468,33 +493,26 @@ mod tests {
         )
         .unwrap();
 
-        let response_json: String = proxy.call("Call", &("network.connectivity", "{}")).unwrap();
-        let response: Value = serde_json::from_str(&response_json).unwrap();
+        let response = call_json(&proxy, "Call", &("network.connectivity", "{}"));
         assert_eq!(response["ok"], true);
         assert_eq!(response["data"]["connectivity"]["state"], "full");
 
-        let saved_json: String = proxy.call("Call", &("wifi.saved", "{}")).unwrap();
-        let saved: Value = serde_json::from_str(&saved_json).unwrap();
+        let saved = call_json(&proxy, "Call", &("wifi.saved", "{}"));
         assert_eq!(saved["ok"], true);
         assert_eq!(saved["data"]["profiles"], json!([]));
 
-        let invalid_streams_json: String = proxy
-            .call("Subscribe", &(vec!["wifi.scan", "not.real"],))
-            .unwrap();
-        let invalid_streams: Value = serde_json::from_str(&invalid_streams_json).unwrap();
+        let invalid_streams = call_json(&proxy, "Subscribe", &(vec!["wifi.scan", "not.real"],));
         assert_eq!(invalid_streams["error"]["code"], "validation-error");
         assert_eq!(
             invalid_streams["error"]["details"]["unsupported_streams"][0],
             "not.real"
         );
         let mut events = proxy.receive_signal("Event").unwrap();
-        let subscription_json: String = proxy
-            .call(
-                "Subscribe",
-                &(vec!["network.connectivity", "network.connectivity"],),
-            )
-            .unwrap();
-        let subscription: Value = serde_json::from_str(&subscription_json).unwrap();
+        let subscription = call_json(
+            &proxy,
+            "Subscribe",
+            &(vec!["network.connectivity", "network.connectivity"],),
+        );
         let subscription_id = subscription["data"]["subscription"]["id"].as_str().unwrap();
         assert_eq!(
             subscription["data"]["subscription"]["streams"],
@@ -518,28 +536,25 @@ mod tests {
             }
         }
 
-        let unsupported_json: String = proxy.call("Call", &("not.real", "{}")).unwrap();
-        let unsupported: Value = serde_json::from_str(&unsupported_json).unwrap();
-        assert_eq!(unsupported["ok"], false);
-        assert_eq!(unsupported["error"]["code"], "validation-error");
-
-        let invalid_connect_json: String =
-            proxy.call("Call", &("wifi.connectTarget", "{}")).unwrap();
-        let invalid_connect: Value = serde_json::from_str(&invalid_connect_json).unwrap();
-        assert_eq!(invalid_connect["ok"], false);
-        assert_eq!(invalid_connect["error"]["code"], "validation-error");
-
-        let excessive_scan_json: String = proxy
-            .call(
-                "Call",
-                &("wifi.scan", r#"{"timeout":18446744073709551615}"#),
-            )
-            .unwrap();
-        let excessive_scan: Value = serde_json::from_str(&excessive_scan_json).unwrap();
-        assert_eq!(excessive_scan["ok"], false);
-        assert_eq!(excessive_scan["error"]["code"], "validation-error");
+        for (method, params) in [
+            ("not.real", "{}"),
+            ("wifi.connectTarget", "{}"),
+            ("wifi.scan", r#"{"timeout":18446744073709551615}"#),
+        ] {
+            let rejected = call_json(&proxy, "Call", &(method, params));
+            assert_eq!(rejected["ok"], false, "{method}");
+            assert_eq!(rejected["error"]["code"], "validation-error", "{method}");
+        }
 
         tokio_runtime.block_on(runtime.shutdown());
+    }
+
+    fn call_json<B>(proxy: &Proxy<'_>, member: &str, body: &B) -> Value
+    where
+        B: serde::Serialize + zbus::DynamicType,
+    {
+        let reply: String = proxy.call(member, body).unwrap();
+        serde_json::from_str(&reply).unwrap()
     }
 
     fn next_event(events: &mut crate::sync_dbus::SignalIterator<'_>) -> (String, Value) {

@@ -6,6 +6,7 @@ use zbus::{OwnedObjectPath, OwnedVariant};
 
 use super::super::{ConnectionSettings, Nm, SETTINGS_CONNECTION_IFACE};
 use crate::network_credentials::{AGENT_OWNED, flags, known_keys};
+use crate::sync_dbus::Proxy;
 use crate::variant::owned_value;
 
 impl Nm {
@@ -37,34 +38,45 @@ impl Nm {
         self.saved_wifi_connection_by_path(&path)?; // Reject non-Wi-Fi identities.
         let filename: String = proxy.get_property("Filename")?;
         ensure!(
-            filename.is_empty()
-                || filename.starts_with("/etc/NetworkManager/system-connections/")
-                || filename.starts_with("/run/NetworkManager/system-connections/"),
+            nm_keyfile(&filename),
             "retention is unavailable for externally managed profiles"
         );
         ensure!(
             self.current_owner()? == owner && proxy.get_property::<u64>("VersionId")? == version,
             "profile changed; retry the explicit retention change"
         );
-
         if remember {
-            let edit = self.begin_remember_edit(&path)?;
-            for section in edit.settings.keys() {
-                for key in known_keys(section) {
-                    ensure!(
-                        flags(&edit.settings, section, key)? & AGENT_OWNED == 0,
-                        "agent-owned credentials require explicit migration before remembering"
-                    );
-                }
-            }
-            self.commit_credential_edit(edit, false)?;
-            ensure!(
-                self.connection_remembered(&path)?,
-                "NetworkManager did not confirm saved network details"
-            );
-            return Ok("Network details saved for future connections.");
+            self.remember_profile(&path)
+        } else {
+            self.forget_profile_on_disconnect(&path, &proxy, version, &owner)
         }
+    }
 
+    fn remember_profile(&self, path: &OwnedObjectPath) -> Result<&'static str> {
+        let edit = self.begin_remember_edit(path)?;
+        for section in edit.settings.keys() {
+            for key in known_keys(section) {
+                ensure!(
+                    flags(&edit.settings, section, key)? & AGENT_OWNED == 0,
+                    "agent-owned credentials require explicit migration before remembering"
+                );
+            }
+        }
+        self.commit_credential_edit(edit, false)?;
+        ensure!(
+            self.connection_remembered(path)?,
+            "NetworkManager did not confirm saved network details"
+        );
+        Ok("Network details saved for future connections.")
+    }
+
+    fn forget_profile_on_disconnect(
+        &self,
+        path: &OwnedObjectPath,
+        proxy: &Proxy<'_>,
+        version: u64,
+        owner: &str,
+    ) -> Result<&'static str> {
         // Empty settings preserve credentials and all public settings natively.
         // IN_MEMORY (not DETACHED) retains the original disk backing until NM
         // deletes BOTH it and the runtime profile on disconnect. VOLATILE also
@@ -78,7 +90,7 @@ impl Nm {
             self.current_owner()? == owner,
             "NetworkManager changed; refresh to verify retention"
         );
-        if !self.saved_connections()?.contains(&path) {
+        if !self.saved_connections()?.contains(path) {
             return Ok("Saved network details deleted. Future connections won't be remembered.");
         }
         ensure!(
@@ -87,4 +99,12 @@ impl Nm {
         );
         Ok("Network details will be deleted when you disconnect.")
     }
+}
+
+/// Only NetworkManager's own keyfile stores (or an in-memory profile) are ours
+/// to retain or forget; externally managed profiles are left alone.
+fn nm_keyfile(filename: &str) -> bool {
+    filename.is_empty()
+        || filename.starts_with("/etc/NetworkManager/system-connections/")
+        || filename.starts_with("/run/NetworkManager/system-connections/")
 }

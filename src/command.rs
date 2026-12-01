@@ -277,6 +277,19 @@ impl CommandFailure {
     }
 
     fn io(request: &CommandRequest, stage: CommandStage, error: std::io::Error) -> Self {
+        Self::stage(
+            request,
+            stage,
+            format!(
+                "{} {} failed: {error}",
+                stage.as_str(),
+                request.program.to_string_lossy()
+            ),
+        )
+    }
+
+    /// A failure of the local pipe/reader plumbing, before any output exists.
+    fn stage(request: &CommandRequest, stage: CommandStage, message: String) -> Self {
         Self {
             program: request.program.to_string_lossy().into_owned(),
             operation: request.operation,
@@ -284,11 +297,7 @@ impl CommandFailure {
             exit_code: None,
             stdout: String::new(),
             stderr: String::new(),
-            message: format!(
-                "{} {} failed: {error}",
-                stage.as_str(),
-                request.program.to_string_lossy()
-            ),
+            message,
         }
     }
 
@@ -424,15 +433,11 @@ fn output_reader(
     stage: CommandStage,
 ) -> Result<OutputReader, CommandFailure> {
     let Some(mut pipe) = pipe else {
-        return Err(CommandFailure {
-            program: request.program.to_string_lossy().into_owned(),
-            operation: request.operation,
-            kind: stage.into(),
-            exit_code: None,
-            stdout: String::new(),
-            stderr: String::new(),
-            message: format!("{} pipe was not captured", stage.as_str()),
-        });
+        return Err(CommandFailure::stage(
+            request,
+            stage,
+            format!("{} pipe was not captured", stage.as_str()),
+        ));
     };
     Ok(thread::spawn(move || {
         let mut output = Vec::new();
@@ -459,15 +464,11 @@ fn join_output(
     match reader.join() {
         Ok(Ok(output)) => Ok(output),
         Ok(Err(error)) => Err(CommandFailure::io(request, stage, error)),
-        Err(_) => Err(CommandFailure {
-            program: request.program.to_string_lossy().into_owned(),
-            operation: request.operation,
-            kind: stage.into(),
-            exit_code: None,
-            stdout: String::new(),
-            stderr: String::new(),
-            message: format!("{} reader thread panicked", stage.as_str()),
-        }),
+        Err(_) => Err(CommandFailure::stage(
+            request,
+            stage,
+            format!("{} reader thread panicked", stage.as_str()),
+        )),
     }
 }
 

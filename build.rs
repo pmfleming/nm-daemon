@@ -82,8 +82,8 @@ fn generate_wifi_channels(path: &Path, generated: &mut String) {
                 format!("unsupported Wi-Fi band {value:?}"),
             )),
         };
-        let frequency = parse_u64(path, index + 1, "frequency", fields[1]) as u32;
-        let channel = parse_u64(path, index + 1, "channel", fields[2]) as u32;
+        let frequency: u32 = parse_number(path, index + 1, "frequency", fields[1]);
+        let channel: u32 = parse_number(path, index + 1, "channel", fields[2]);
         if frequency == 0 || channel == 0 {
             fail(at_line(
                 path,
@@ -227,7 +227,7 @@ fn parse_key_values(path: &Path) -> BTreeMap<String, u64> {
         if key.is_empty() {
             fail(at_line(path, index + 1, "empty key"));
         }
-        let value = parse_u64(path, index + 1, key, value.trim());
+        let value: u64 = parse_number(path, index + 1, key, value.trim());
         if values.insert(key.to_string(), value).is_some() {
             fail(at_line(path, index + 1, format!("duplicate key {key}")));
         }
@@ -253,7 +253,11 @@ fn ensure_exact_keys<'a>(
     ));
 }
 
-fn parse_u64(path: &Path, line: usize, field: &str, value: &str) -> u64 {
+fn parse_number<T>(path: &Path, line: usize, field: &str, value: &str) -> T
+where
+    T: std::str::FromStr,
+    T::Err: std::fmt::Display,
+{
     value.parse().unwrap_or_else(|error| {
         fail(at_line(
             path,

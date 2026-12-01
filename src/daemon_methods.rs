@@ -41,33 +41,6 @@ pub(crate) fn call_request_status(
     )
 }
 
-pub(crate) fn call_set_enabled(
-    runtime: &Arc<DaemonRuntime>,
-    params: SetEnabledParams,
-) -> Result<Value> {
-    runtime.call_application(Method::WifiSetEnabled, move |application| {
-        application.set_wifi_enabled(params.enabled)
-    })
-}
-
-pub(crate) fn call_set_wwan_enabled(
-    runtime: &Arc<DaemonRuntime>,
-    params: SetEnabledParams,
-) -> Result<Value> {
-    runtime.call_application(Method::RadioSetWwanEnabled, move |application| {
-        application.set_wwan_enabled(params.enabled)
-    })
-}
-
-pub(crate) fn call_set_airplane_mode(
-    runtime: &Arc<DaemonRuntime>,
-    params: SetEnabledParams,
-) -> Result<Value> {
-    runtime.call_application(Method::RadioSetAirplaneMode, move |application| {
-        application.set_airplane_mode(params.enabled)
-    })
-}
-
 pub(crate) fn call_discovery_services(
     runtime: &Arc<DaemonRuntime>,
     params: DiscoveryServicesParams,
@@ -239,7 +212,7 @@ fn serialize_profile_result(result: ProfileOperationResult) -> Result<Value> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SetEnabledParams {
-    enabled: bool,
+    pub(crate) enabled: bool,
 }
 
 #[derive(Deserialize)]

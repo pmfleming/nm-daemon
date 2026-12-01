@@ -5,9 +5,8 @@ use serde_json::Value;
 
 use super::{EmptyParams, parse_params, parse_required_params, wrong_dispatch_group};
 use crate::daemon_methods::{
-    call_discovery_services, call_network_activate_profile, call_network_deactivate, call_networks,
-    call_profile_operation, call_request_status, call_set_airplane_mode, call_set_enabled,
-    call_set_wwan_enabled,
+    SetEnabledParams, call_discovery_services, call_network_activate_profile,
+    call_network_deactivate, call_networks, call_profile_operation, call_request_status,
 };
 use crate::daemon_runtime::DaemonRuntime;
 use crate::protocol::{Method, ParameterKind};
@@ -108,11 +107,17 @@ fn dispatch_radio(
     params_json: &str,
     runtime: &Arc<DaemonRuntime>,
 ) -> Result<Value> {
-    let params = parse_required_params(params_json)?;
+    let SetEnabledParams { enabled } = parse_required_params(params_json)?;
     match method {
-        Method::WifiSetEnabled => call_set_enabled(runtime, params),
-        Method::RadioSetWwanEnabled => call_set_wwan_enabled(runtime, params),
-        Method::RadioSetAirplaneMode => call_set_airplane_mode(runtime, params),
+        Method::WifiSetEnabled => {
+            runtime.call_application(method, move |app| app.set_wifi_enabled(enabled))
+        }
+        Method::RadioSetWwanEnabled => {
+            runtime.call_application(method, move |app| app.set_wwan_enabled(enabled))
+        }
+        Method::RadioSetAirplaneMode => {
+            runtime.call_application(method, move |app| app.set_airplane_mode(enabled))
+        }
         _ => Err(wrong_dispatch_group(method)),
     }
 }
