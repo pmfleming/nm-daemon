@@ -316,16 +316,7 @@ impl DaemonRuntime {
             && (owner_changed || task.cancellation.load(Ordering::Acquire))
             && event["event"] == "succeeded"
         {
-            event["event"] = serde_json::json!("cancelled");
-            event["data"]["phase"] = serde_json::json!("cancelled");
-            event["data"]["message"] = serde_json::json!(if task.timed_out {
-                "Connection attempt timed out and was cancelled"
-            } else {
-                "Connection cancelled"
-            });
-            if let Some(object) = event["data"].as_object_mut() {
-                object.remove("result");
-            }
+            demote_to_cancelled(&mut event, task.timed_out);
         }
         let observation_revision =
             task.filter(|task| task.kind.stream() == stream)
@@ -945,6 +936,21 @@ impl DaemonRuntime {
 impl BackgroundScanScheduler for Arc<DaemonRuntime> {
     fn schedule_scan(&self, timeout: Duration) {
         self.schedule_cache_refresh(timeout);
+    }
+}
+
+/// A connect success that lost the race with cancellation is published as
+/// cancelled, without the result that could authorize a portal launch.
+fn demote_to_cancelled(event: &mut Value, timed_out: bool) {
+    event["event"] = serde_json::json!("cancelled");
+    event["data"]["phase"] = serde_json::json!("cancelled");
+    event["data"]["message"] = serde_json::json!(if timed_out {
+        "Connection attempt timed out and was cancelled"
+    } else {
+        "Connection cancelled"
+    });
+    if let Some(object) = event["data"].as_object_mut() {
+        object.remove("result");
     }
 }
 
