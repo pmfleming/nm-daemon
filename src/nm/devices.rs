@@ -251,39 +251,57 @@ impl Nm {
         }
     }
 
+    /// One `GetAll` per access point. Every caller has just checked the
+    /// NetworkManager owner by reading the device that lists this path, and the
+    /// lane checks it again when the operation ends, so this skips the
+    /// per-object owner lookup.
     pub(super) fn access_point(
         &self,
         device: &WifiDevice,
         path: &OwnedObjectPath,
         active: bool,
     ) -> Result<AccessPoint> {
-        let ap = self.proxy_path(path, AP_IFACE)?;
-        let ssid_bytes: Vec<u8> = ap
-            .get_property("Ssid")
+        let properties = super::uncached_proxy(&self.conn, &self.destination, path, AP_IFACE)?
+            .get_all_properties()
+            .with_context(|| format!("read properties for {path}"))?;
+        let property = |name: &str| {
+            properties
+                .get(name)
+                .and_then(|value| value.try_clone().ok())
+        };
+        let ssid_bytes: Vec<u8> = property("Ssid")
+            .and_then(|value| value.try_into().ok())
             .with_context(|| format!("read Ssid for {path}"))?;
-        let flags = ap.get_property("Flags").unwrap_or(0);
-        let wpa_flags = ap.get_property("WpaFlags").unwrap_or(0);
-        let rsn_flags = ap.get_property("RsnFlags").unwrap_or(0);
+        let number = |name: &str| property(name).and_then(|value| u32::try_from(value).ok());
+        let flags = number("Flags").unwrap_or(0);
+        let wpa_flags = number("WpaFlags").unwrap_or(0);
+        let rsn_flags = number("RsnFlags").unwrap_or(0);
 
-        let frequency = ap.get_property("Frequency").unwrap_or(0);
-        let mode = ap.get_property("Mode").unwrap_or(0);
-        let last_seen = ap.get_property("LastSeen").unwrap_or(-1);
+        let frequency = number("Frequency").unwrap_or(0);
+        let mode = number("Mode").unwrap_or(0);
+        let last_seen = property("LastSeen")
+            .and_then(|value| i32::try_from(value).ok())
+            .unwrap_or(-1);
         Ok(AccessPoint {
             ssid: display_ssid(&ssid_bytes),
             ssid_hex: ssid_hex(&ssid_bytes),
             ssid_bytes,
             active,
             security: security_label(flags, wpa_flags, rsn_flags),
-            strength: ap.get_property("Strength").unwrap_or(0),
+            strength: property("Strength")
+                .and_then(|value| u8::try_from(value).ok())
+                .unwrap_or(0),
             frequency,
             channel: frequency_channel(frequency),
             band: frequency_band(frequency).to_string(),
             mode: wifi_mode_label(mode).to_string(),
-            max_bitrate_mbps: ap.get_property::<u32>("MaxBitrate").unwrap_or(0) / 1000,
-            bandwidth_mhz: ap.get_property("Bandwidth").unwrap_or(0),
+            max_bitrate_mbps: number("MaxBitrate").unwrap_or(0) / 1000,
+            bandwidth_mhz: number("Bandwidth").unwrap_or(0),
             wpa_flags_label: security_flags_label(wpa_flags),
             rsn_flags_label: security_flags_label(rsn_flags),
-            bssid: ap.get_property("HwAddress").unwrap_or_default(),
+            bssid: property("HwAddress")
+                .and_then(|value| String::try_from(value).ok())
+                .unwrap_or_default(),
             last_seen,
             last_seen_age_ms: access_point_last_seen_age_ms(last_seen),
             path: path.to_string(),

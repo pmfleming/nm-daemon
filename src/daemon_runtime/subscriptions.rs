@@ -38,7 +38,8 @@ pub(super) enum Control {
     },
     DropOwner(String),
     HealthSignal(crate::nm::HealthSignal),
-    NetworkChanged,
+    /// Which shared payloads a NetworkManager change may have altered.
+    NetworkChanged(SharedPayloadDemand),
     Refreshed(SharedPayloads),
     Shutdown(oneshot::Sender<()>),
 }
@@ -70,7 +71,7 @@ async fn run_event_loop(runtime: Weak<DaemonRuntime>, mut receiver: mpsc::Receiv
     let mut subscriptions = HashMap::<String, SubscriptionState>::new();
     let mut refresh = RefreshGate::default();
     let mut health_feedback = super::health_feedback::HealthFeedback::default();
-    let mut network_change_deadline = None;
+    let mut network_change: Option<(tokio::time::Instant, SharedPayloadDemand)> = None;
     loop {
         tokio::select! {
             control = receiver.recv() => {
@@ -80,20 +81,26 @@ async fn run_event_loop(runtime: Weak<DaemonRuntime>, mut receiver: mpsc::Receiv
                     let _ = reply.send(());
                     return;
                 }
-                if matches!(&control, Control::NetworkChanged) {
+                if let Control::NetworkChanged(scope) = control {
                     // One deadline for a burst, not one snapshot per property signal.
-                    network_change_deadline.get_or_insert_with(|| {
-                        tokio::time::Instant::now() + NETWORK_CHANGE_DEBOUNCE
-                    });
+                    match &mut network_change {
+                        Some((_, pending)) => *pending = pending.union(scope),
+                        None => {
+                            network_change = Some((
+                                tokio::time::Instant::now() + NETWORK_CHANGE_DEBOUNCE,
+                                scope,
+                            ));
+                        }
+                    }
                     continue;
                 }
                 let Some(runtime) = runtime.upgrade() else { return };
                 handle_control(control, &runtime, &mut subscriptions, &mut refresh, &mut health_feedback);
             }
-            () = wait_for_deadline(network_change_deadline), if network_change_deadline.is_some() => {
-                network_change_deadline = None;
+            () = wait_for_deadline(network_change.map(|(deadline, _)| deadline)), if network_change.is_some() => {
+                let Some((_, scope)) = network_change.take() else { continue };
                 let Some(runtime) = runtime.upgrade() else { return };
-                request_shared_refresh(&runtime, &subscriptions, &mut refresh);
+                request_shared_refresh(&runtime, &subscriptions, &mut refresh, scope);
             }
         }
     }
@@ -162,7 +169,7 @@ fn handle_control(
             drop_subscriptions_for_owner(&owner, subscriptions);
         }
         Control::HealthSignal(signal) => publish_health_signal(signal, runtime, subscriptions),
-        Control::NetworkChanged => {
+        Control::NetworkChanged(_) => {
             unreachable!("network changes are debounced by the control actor")
         }
         Control::Refreshed(payloads) => {
@@ -181,7 +188,7 @@ fn add_subscription(
 ) {
     subscriptions.insert(subscription.id().to_string(), subscription);
     let _ = reply.send(());
-    request_shared_refresh(runtime, subscriptions, refresh);
+    request_shared_refresh(runtime, subscriptions, refresh, SharedPayloadDemand::ALL);
 }
 
 fn remove_subscription(
@@ -286,8 +293,8 @@ fn complete_shared_refresh(
     subscriptions
         .values_mut()
         .for_each(|subscription| subscription.emit_changes(&payloads));
-    if refresh_again {
-        request_shared_refresh(runtime, subscriptions, refresh);
+    if let Some(scope) = refresh_again {
+        request_shared_refresh(runtime, subscriptions, refresh, scope);
     }
 }
 
@@ -295,28 +302,62 @@ fn request_shared_refresh(
     runtime: &Arc<DaemonRuntime>,
     subscriptions: &HashMap<String, SubscriptionState>,
     refresh: &mut RefreshGate,
+    scope: SharedPayloadDemand,
 ) {
-    if !refresh.invalidate() || subscriptions.is_empty() {
+    if !refresh.invalidate(scope) || subscriptions.is_empty() {
         return;
     }
-    let needs = required_shared_payloads(subscriptions);
+    let needs = required_shared_payloads(subscriptions).intersect(scope);
     if !needs.any() {
         return;
     }
     submit_shared_refresh(runtime, refresh, needs);
 }
 
-#[derive(Debug, Clone, Copy)]
-struct SharedPayloadDemand {
-    status: bool,
-    connectivity: bool,
-    inventory: bool,
-    networks: bool,
+/// The shared payloads a refresh reads, or a change may have altered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SharedPayloadDemand {
+    pub(super) status: bool,
+    pub(super) connectivity: bool,
+    pub(super) inventory: bool,
+    pub(super) networks: bool,
 }
 
 impl SharedPayloadDemand {
+    pub(super) const ALL: Self = Self {
+        status: true,
+        connectivity: true,
+        inventory: true,
+        networks: true,
+    };
+
+    pub(super) const NETWORKS: Self = Self {
+        status: false,
+        connectivity: false,
+        inventory: false,
+        networks: true,
+    };
+
     fn any(self) -> bool {
         self.status || self.connectivity || self.inventory || self.networks
+    }
+
+    fn union(self, other: Self) -> Self {
+        Self {
+            status: self.status || other.status,
+            connectivity: self.connectivity || other.connectivity,
+            inventory: self.inventory || other.inventory,
+            networks: self.networks || other.networks,
+        }
+    }
+
+    fn intersect(self, other: Self) -> Self {
+        Self {
+            status: self.status && other.status,
+            connectivity: self.connectivity && other.connectivity,
+            inventory: self.inventory && other.inventory,
+            networks: self.networks && other.networks,
+        }
     }
 }
 
@@ -371,13 +412,13 @@ fn submit_shared_refresh(
 #[derive(Default)]
 struct RefreshGate {
     in_flight: bool,
-    dirty: bool,
+    dirty: Option<SharedPayloadDemand>,
 }
 
 impl RefreshGate {
-    fn invalidate(&mut self) -> bool {
+    fn invalidate(&mut self, scope: SharedPayloadDemand) -> bool {
         if self.in_flight {
-            self.dirty = true;
+            self.dirty = Some(self.dirty.map_or(scope, |dirty| dirty.union(scope)));
             false
         } else {
             true
@@ -386,8 +427,9 @@ impl RefreshGate {
     fn started(&mut self) {
         self.in_flight = true;
     }
-    fn complete(&mut self) -> bool {
+    /// What changed while the refresh ran and still needs reading.
+    fn complete(&mut self) -> Option<SharedPayloadDemand> {
         self.in_flight = false;
-        std::mem::take(&mut self.dirty)
+        self.dirty.take()
     }
 }

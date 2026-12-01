@@ -23,7 +23,7 @@ mod subscriptions;
 use admission::ConnectAttempts;
 pub(crate) use admission::{ConnectAttemptGuard, ConnectAttemptKey};
 use lanes::BlockingLane;
-use subscriptions::Control;
+use subscriptions::{Control, SharedPayloadDemand};
 
 type Job = Box<dyn FnOnce(&Nm) + Send + 'static>;
 
@@ -231,11 +231,13 @@ impl DaemonRuntime {
         subscriptions::start(&tokio, Arc::downgrade(&runtime), control_rx);
         let control = runtime.control.clone();
         let event_runtime = Arc::downgrade(&runtime);
-        runtime.nm.subscribe_events(Arc::new(move || {
-            if let Some(runtime) = event_runtime.upgrade() {
-                runtime.invalidate_status();
-            }
-            let _ = control.try_send(Control::NetworkChanged);
+        runtime.nm.subscribe_events(Arc::new(move |change| {
+            let scope = event_runtime
+                .upgrade()
+                .map_or(SharedPayloadDemand::ALL, |runtime| {
+                    runtime.network_change_scope(change)
+                });
+            let _ = control.try_send(Control::NetworkChanged(scope));
         }));
         let health_control = runtime.control.clone();
         runtime.nm.subscribe_health(Arc::new(move |signal| {
@@ -250,7 +252,9 @@ impl DaemonRuntime {
 
     pub(crate) fn refresh_network_manager_scope(&self) -> Result<()> {
         self.nm.scoped()?.ensure_current_owner()?;
-        let _ = self.control.try_send(Control::NetworkChanged);
+        let _ = self
+            .control
+            .try_send(Control::NetworkChanged(SharedPayloadDemand::ALL));
         Ok(())
     }
 
@@ -265,7 +269,9 @@ impl DaemonRuntime {
         }
         // Do not enqueue a disconnect against the replacement owner. Existing
         // workers retain their old endpoint for any cleanup they need to attempt.
-        let _ = self.control.try_send(Control::NetworkChanged);
+        let _ = self
+            .control
+            .try_send(Control::NetworkChanged(SharedPayloadDemand::ALL));
     }
 
     pub(crate) fn store_terminal_result(
@@ -492,6 +498,24 @@ impl DaemonRuntime {
 
     fn invalidate_status(&self) {
         self.status_observations.invalidate();
+    }
+
+    /// Invalidate the status only for a change it can show, and name the shared
+    /// payloads the change may have altered.
+    fn network_change_scope(&self, change: &crate::nm::NetworkChange) -> SharedPayloadDemand {
+        use crate::nm::NetworkChange;
+        let scope = match change {
+            NetworkChange::Any => SharedPayloadDemand::ALL,
+            NetworkChange::Networks => SharedPayloadDemand::NETWORKS,
+            NetworkChange::AccessPoint(path) => SharedPayloadDemand {
+                status: self.status_observations.shows_access_point(path),
+                ..SharedPayloadDemand::NETWORKS
+            },
+        };
+        if scope.status {
+            self.invalidate_status();
+        }
+        scope
     }
 
     pub(crate) fn call<T>(
@@ -972,6 +996,56 @@ fn runtime_stopped(operation: ErrorOperation) -> anyhow::Error {
 mod tests {
     use crate::protocol::Stream;
     use serde_json::json;
+
+    #[test]
+    fn only_changes_the_status_can_show_invalidate_it() -> anyhow::Result<()> {
+        crate::test_support::workflows::isolated(
+            concat!(
+                module_path!(),
+                "::only_changes_the_status_can_show_invalidate_it"
+            ),
+            || {
+                use super::SharedPayloadDemand;
+                use crate::nm::NetworkChange;
+                use crate::test_support::workflows::{FakeNm, Outcome};
+                const SHOWN: &str = "/org/freedesktop/NetworkManager/AccessPoint/1";
+                const OTHER: &str = "/org/freedesktop/NetworkManager/AccessPoint/2";
+                let fake = FakeNm::new([], false)?;
+                fake.state.lock().unwrap().current = Some(Outcome::Connected);
+                let runtime =
+                    super::DaemonRuntime::start(fake.nm, tokio::runtime::Handle::current())?;
+                let status = runtime.call_status()?["data"]["status"].clone();
+                assert_eq!(status["access_point"]["path"], SHOWN);
+                let generation = || runtime.status_observations.generation();
+                let before = generation();
+                for (change, scope) in [
+                    (NetworkChange::Networks, SharedPayloadDemand::NETWORKS),
+                    (
+                        NetworkChange::AccessPoint(OTHER.into()),
+                        SharedPayloadDemand::NETWORKS,
+                    ),
+                ] {
+                    assert_eq!(runtime.network_change_scope(&change), scope);
+                }
+                assert_eq!(generation(), before);
+                assert_eq!(
+                    runtime.network_change_scope(&NetworkChange::AccessPoint(SHOWN.into())),
+                    SharedPayloadDemand {
+                        status: true,
+                        ..SharedPayloadDemand::NETWORKS
+                    }
+                );
+                assert_eq!(generation(), before + 1);
+                assert_eq!(
+                    runtime.network_change_scope(&NetworkChange::Any),
+                    SharedPayloadDemand::ALL
+                );
+                assert_eq!(generation(), before + 2);
+                tokio::runtime::Handle::current().block_on(runtime.shutdown());
+                Ok(())
+            },
+        )
+    }
 
     #[test]
     fn long_work_does_not_block_fast_mutations() -> anyhow::Result<()> {

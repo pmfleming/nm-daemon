@@ -29,7 +29,7 @@ mod status;
 mod vpn;
 mod wifi_settings;
 
-pub(crate) use events::{HealthSignal, HealthSubject};
+pub(crate) use events::{ChangeListener, HealthSignal, HealthSubject, NetworkChange};
 pub(crate) use health::{HealthSeverity, HealthTransitionKind, NetworkHealthEvent};
 pub(crate) use hotspot::HotspotRequest;
 pub(crate) use statistics::{StatisticsDevice, statistics_rates};
@@ -266,7 +266,7 @@ impl Nm {
         self.events.wait_for_change(observed, timeout)
     }
 
-    pub(crate) fn subscribe_events(&self, listener: Arc<dyn Fn() + Send + Sync>) {
+    pub(crate) fn subscribe_events(&self, listener: ChangeListener) {
         self.events.subscribe(listener);
     }
 

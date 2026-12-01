@@ -123,9 +123,19 @@ where
     create_private_dir_all(parent)?;
     reject_symlink_file(path, "cache file")?;
     let text = serde_json::to_string_pretty(value).context("serialize cache JSON")?;
+    let contents = format!("{text}\n");
+    // Status observations repeat the same records; an identical rewrite would
+    // only cost a sync and a rename.
+    if shelllist_daemon_core::read_bytes_bounded(path, CACHE_MAX_BYTES)
+        .ok()
+        .flatten()
+        .is_some_and(|existing| existing == contents.as_bytes())
+    {
+        return Ok(());
+    }
     shelllist_daemon_core::write_bytes_atomic(
         path,
-        format!("{text}\n").as_bytes(),
+        contents.as_bytes(),
         shelllist_daemon_core::AtomicFilePolicy::PRIVATE,
     )
     .with_context(|| format!("write {}", path.display()))
@@ -382,6 +392,32 @@ mod tests {
 
     use super::Repository;
     use crate::cache::CacheRead;
+
+    #[test]
+    fn identical_records_are_not_rewritten() {
+        use std::os::unix::fs::MetadataExt;
+        let directory = TestDirectory::new("identical-writes");
+        let repository = Repository {
+            root: directory.path.clone(),
+        };
+        let inode = || fs::metadata(repository.path("value.json")).unwrap().ino();
+        repository
+            .write_json("value.json", &serde_json::json!({"ok": true}))
+            .unwrap();
+        let written = inode();
+        repository
+            .write_json("value.json", &serde_json::json!({"ok": true}))
+            .unwrap();
+        assert_eq!(inode(), written);
+        repository
+            .write_json("value.json", &serde_json::json!({"ok": false}))
+            .unwrap();
+        assert_ne!(inode(), written);
+        assert!(matches!(
+            repository.read_json::<serde_json::Value>("value.json").unwrap(),
+            CacheRead::Available(value) if value["ok"] == false
+        ));
+    }
 
     #[test]
     fn reads_distinguish_cache_states_and_reject_symlinks() {

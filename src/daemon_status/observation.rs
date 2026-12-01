@@ -1,6 +1,7 @@
 //! One authoritative Wi-Fi status observation owner, shared by reads and watches.
 //! Capture is serialized; invalidations never wait for a blocking NM read. A read
-//! invalidated in flight cannot acquire a newer publication identity on completion.
+//! invalidated in flight cannot acquire a newer publication identity on completion;
+//! it is read again once before the caller is told to retry.
 use std::sync::Mutex;
 
 use anyhow::Result;
@@ -9,6 +10,7 @@ use serde_json::{Value, json};
 use crate::error::{DomainError, ErrorOperation, recover_lock};
 
 const MAX_REVISION: u64 = (1_u64 << 53) - 1;
+const MAX_READ_ATTEMPTS: u32 = 2;
 
 pub(crate) struct StatusObservations {
     capture: Mutex<()>,
@@ -47,27 +49,51 @@ impl StatusObservations {
             .expect("status generation exhausted");
     }
 
-    pub(crate) fn observe(&self, read: impl FnOnce() -> Result<Value>) -> Result<Value> {
+    #[cfg(test)]
+    pub(crate) fn generation(&self) -> u64 {
+        recover_lock(&self.state, "status observation").generation
+    }
+
+    /// Whether the latest published status shows this access point.
+    pub(crate) fn shows_access_point(&self, path: &str) -> bool {
+        recover_lock(&self.state, "status observation")
+            .value
+            .as_ref()
+            .and_then(|value| value.pointer("/access_point/path"))
+            .and_then(Value::as_str)
+            == Some(path)
+    }
+
+    pub(crate) fn observe(&self, mut read: impl FnMut() -> Result<Value>) -> Result<Value> {
         let _capture = recover_lock(&self.capture, "status capture");
-        let generation = recover_lock(&self.state, "status observation").generation;
-        let mut value = match read() {
-            Ok(value) => value,
-            Err(error) => {
-                tracing::warn!(error = %crate::error::err_chain(&error), "Wi-Fi status unavailable");
-                json!({"available": false})
+        let mut attempts = 0;
+        let (mut state, mut value) = loop {
+            attempts += 1;
+            let generation = recover_lock(&self.state, "status observation").generation;
+            let mut value = match read() {
+                Ok(value) => value,
+                Err(error) => {
+                    tracing::warn!(error = %crate::error::err_chain(&error), "Wi-Fi status unavailable");
+                    json!({"available": false})
+                }
+            };
+            if value.get("available").is_none() {
+                value["available"] = json!(true);
+            }
+            let state = recover_lock(&self.state, "status observation");
+            if generation == state.generation {
+                break (state, value);
+            }
+            // A change landed during the read: read once more, still under the
+            // capture lock, before asking the caller to.
+            if attempts == MAX_READ_ATTEMPTS {
+                return Err(DomainError::conflict(
+                    ErrorOperation::Status,
+                    "Wi-Fi status changed during observation; read current state again",
+                )
+                .into());
             }
         };
-        if value.get("available").is_none() {
-            value["available"] = json!(true);
-        }
-        let mut state = recover_lock(&self.state, "status observation");
-        if generation != state.generation {
-            return Err(DomainError::conflict(
-                ErrorOperation::Status,
-                "Wi-Fi status changed during observation; read current state again",
-            )
-            .into());
-        }
         if state.value.as_ref() != Some(&value) {
             if state.revision == MAX_REVISION {
                 state.previous_epoch = Some(std::mem::replace(
@@ -127,17 +153,55 @@ mod tests {
         let a = observations
             .observe(|| Ok(json!({"active": false})))
             .unwrap();
+        // A signal/owner change during every read: the retry is invalidated too.
+        let mut reads = 0;
         let stale = observations.observe(|| {
-            observations.invalidate(); // signal/owner change while NM read is held
+            reads += 1;
+            observations.invalidate();
             Ok(json!({"active": true}))
         });
         assert!(stale.is_err());
+        assert_eq!(reads, 2);
         assert_eq!(
             a,
             observations
                 .observe(|| Ok(json!({"active": false})))
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn a_read_invalidated_once_is_read_again_before_publishing() {
+        let observations = StatusObservations::default();
+        let mut reads = 0;
+        let value = observations
+            .observe(|| {
+                reads += 1;
+                if reads == 1 {
+                    observations.invalidate(); // an unrelated signal landed mid-read
+                    return Ok(json!({"active": true}));
+                }
+                Ok(json!({"active": false}))
+            })
+            .unwrap();
+        assert_eq!(reads, 2);
+        assert_eq!(value["active"], false);
+        assert_eq!(value["_publication"]["revision"], 1);
+    }
+
+    #[test]
+    fn the_published_access_point_is_known() {
+        let observations = StatusObservations::default();
+        assert!(!observations.shows_access_point("/ap/1"));
+        observations
+            .observe(|| Ok(json!({"active": true, "access_point": {"path": "/ap/1"}})))
+            .unwrap();
+        assert!(observations.shows_access_point("/ap/1"));
+        assert!(!observations.shows_access_point("/ap/2"));
+        observations
+            .observe(|| Ok(json!({"active": false, "access_point": null})))
+            .unwrap();
+        assert!(!observations.shows_access_point("/ap/1"));
     }
 
     #[test]
@@ -151,7 +215,13 @@ mod tests {
         let (release, wait) = mpsc::channel();
         let old = Arc::clone(&observations);
         let stale = std::thread::spawn(move || {
+            let mut reads = 0;
             old.observe(|| {
+                reads += 1;
+                if reads > 1 {
+                    // The retry reads the state after the invalidating change.
+                    return Ok(json!({"active": false}));
+                }
                 entered.send(()).unwrap();
                 wait.recv_timeout(Duration::from_secs(3)).unwrap();
                 Ok(json!({"active": true}))
@@ -162,10 +232,14 @@ mod tests {
         let fresh = Arc::clone(&observations);
         let current = std::thread::spawn(move || fresh.observe(|| Ok(json!({"active": false}))));
         release.send(()).unwrap();
-        assert!(stale.join().unwrap().is_err());
+        // The invalidated value is never published; the retried one is, and the
+        // capture after it shares its identity.
+        let stale = stale.join().unwrap().unwrap();
+        assert_eq!(stale["active"], false);
         let current = current.join().unwrap().unwrap();
         assert_eq!(current["active"], false);
         assert_eq!(current["_publication"]["revision"], 1);
+        assert_eq!(stale["_publication"], current["_publication"]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

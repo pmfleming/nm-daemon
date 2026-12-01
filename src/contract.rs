@@ -441,7 +441,7 @@ fn response_fixture(method: Method, value: Value) -> Value {
 fn status_fixture(value: Value, epoch: &str) -> Value {
     let observations = crate::daemon_status::observation::StatusObservations::default();
     let mut value = observations
-        .observe(|| Ok(value))
+        .observe(|| Ok(value.clone()))
         .expect("native status fixture");
     value["_publication"]["epoch"] = json!(epoch);
     value

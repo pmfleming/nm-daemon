@@ -198,6 +198,29 @@ impl<'a> Proxy<'a> {
             .map_err(|error| self.no_reply(error))
     }
 
+    /// Every property of the proxy's interface in one `GetAll` round trip.
+    pub(crate) fn get_all_properties(
+        &self,
+    ) -> zbus::Result<std::collections::HashMap<String, zbus::OwnedVariant>> {
+        let inner = &self.inner;
+        self.runtime
+            .block_on(async {
+                inner
+                    .connection()
+                    .call_method(
+                        Some(inner.destination()),
+                        inner.path(),
+                        Some("org.freedesktop.DBus.Properties"),
+                        "GetAll",
+                        &(inner.interface(),),
+                    )
+                    .await?
+                    .body()
+                    .deserialize()
+            })
+            .map_err(|error| self.no_reply(error))
+    }
+
     /// Call with `timeout` in place of the connection's method timeout, for the
     /// few calls whose reply may legitimately take longer.
     pub(crate) fn call_with_timeout<'m, M, B, R>(
