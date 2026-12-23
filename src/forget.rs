@@ -242,7 +242,7 @@ impl ForgetService<'_> {
         let mut failed = Vec::new();
         for profile in profiles {
             tracing::info!(%request_id, profile_id = %profile.id, profile_path = %profile.path, "deleting saved profile during forget");
-            match self.nm.delete_connection_by_path(&profile.path) {
+            match self.nm.ensure_connection_deleted(&profile.path) {
                 Ok(()) => {
                     tracing::info!(%request_id, profile_id = %profile.id, profile_path = %profile.path, "deleted saved profile during forget");
                     deleted.push(ForgetProfile::from(&profile));

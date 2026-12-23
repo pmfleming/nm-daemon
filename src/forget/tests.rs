@@ -4,7 +4,7 @@ use anyhow::Result;
 use zbus::OwnedObjectPath;
 
 use super::ForgetService;
-use crate::nm::{ConnectionSettings, NM_PATH, Nm};
+use crate::nm::{ConnectionSettings, NM_PATH, Nm, SETTINGS_PATH};
 use crate::test_support::TestPeer;
 use crate::variant::value_map;
 
@@ -69,6 +69,14 @@ impl Active {
     }
 }
 
+struct Settings;
+#[zbus::interface(name = "org.freedesktop.NetworkManager.Settings")]
+impl Settings {
+    fn list_connections(&self) -> Vec<OwnedObjectPath> {
+        vec![path("/profile/other")]
+    }
+}
+
 struct Profile(&'static str);
 #[zbus::interface(name = "org.freedesktop.NetworkManager.Settings.Connection")]
 impl Profile {
@@ -124,5 +132,11 @@ fn forget_disconnect_and_confirmation_are_target_scoped_across_adapters() -> Res
     );
     assert!(nm.wifi_connection_active_for_ssid(b"Other")?);
     assert!(!nm.wifi_connection_active_for_ssid(target.ssid_bytes())?);
+
+    // NM drops a volatile profile when it disconnects. "Already gone" is
+    // forgotten; a profile that is still listed and cannot be deleted is not.
+    server.at(SETTINGS_PATH, Settings)?;
+    assert!(nm.ensure_connection_deleted("/profile/volatile").is_ok());
+    assert!(nm.ensure_connection_deleted("/profile/other").is_err());
     Ok(())
 }

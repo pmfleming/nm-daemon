@@ -104,6 +104,17 @@ impl Nm {
         self.delete_connection(&OwnedObjectPath::try_from(path).context("parse connection path")?)
     }
 
+    /// Disconnecting makes NetworkManager remove a volatile profile by itself, so
+    /// one that is already gone is the outcome the caller wanted. Confirm that
+    /// with a fresh list; every other failure stays a failure.
+    pub(crate) fn ensure_connection_deleted(&self, path: &str) -> Result<()> {
+        let path = OwnedObjectPath::try_from(path).context("parse connection path")?;
+        match self.delete_connection(&path) {
+            Err(error) if self.saved_connections()?.contains(&path) => Err(error),
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn set_connection_autoconnect_by_path(
         &self,
         path: &str,
