@@ -567,7 +567,6 @@ dependencies = [
  "serde_json",
  "shelllist-daemon-core",
  "shelllist-daemon-tokio",
- "shelllist-hyprland",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -836,17 +835,6 @@ dependencies = [
  "tokio",
  "tracing",
  "zbus",
-]
-
-[[package]]
-name = "shelllist-hyprland"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "rustix",
- "serde",
- "serde_json",
- "tokio",
 ]
 
 [[package]]

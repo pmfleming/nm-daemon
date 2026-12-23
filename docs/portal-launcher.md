@@ -1,26 +1,30 @@
 # Portal launch executor
 
-`nm-portal-launch --url URL --workspace WORKSPACE --expires-at-ms DEADLINE`
+`nm-portal-launch --url URL --expires-at-ms DEADLINE`
 
 Called by the UI **only after** a successful `network.portalClaim`. This executable
 ships in the `nm-daemon` package and runs in the caller's graphical environment.
-It opens a Chromium-family browser with a private session profile and
-places/focuses its new window. It consumes the
-shared `shelllist-hyprland` native IPC adapter, not `hyprctl`, jq or shell parsing.
-The empty workspace means the current compositor workspace. Inputs are bounded;
-URL and workspace values never become shell code.
+It hands the URL to `xdg-open`, so the page opens in the user's **default
+browser** with their own profile. There is no portal-specific browser, profile,
+window class or window placement: the desktop's normal rules for that browser
+apply. URL values are bounded and never become shell code.
 
-One JSON result on stdout reports `outcome`: `opened`, `failed` (no effect), or
-`uncertain` (browser spawn occurred, but window/focus could not be confirmed).
+When the caller is a systemd service the opener runs in its own user scope, so a
+browser it starts survives a restart of that service.
+
+One JSON result on stdout reports `outcome`:
+
+- `opened`: the opener succeeded, or is still running the browser it started.
+- `failed`: nothing opened (expired or invalid intent, no opener, or the opener
+  reported an error).
+- `uncertain`: the opener was killed before it could say.
+
 Missing output, crashes and interruption must also be treated as uncertain.
 `opened` does not mean network authentication succeeded. The UI forwards the
 outcome to `network.portalComplete`; neither helper nor frontend retries it.
 
-Each intent submits its URL, including manual fallback with an existing portal
-window. No network identity, automatic deduplication, fallback state or episode
-files exist here. The private runtime directory, profile and nonblocking helper
-lock are UI execution resources only. An expired intent cannot start a browser.
-A network change after the daemon claim cannot be atomic with spawning a browser.
+No network identity, automatic deduplication, fallback state or episode files
+exist here. An expired intent cannot start a browser. A network change after the
+daemon claim cannot be atomic with opening a page.
 
-Run `cargo test --locked --bin nm-portal-launch`. Live Chromium/Hyprland
-acceptance is separate; unit tests do not open a browser or affect focus.
+Run `cargo test --locked --bin nm-portal-launch`. The tests do not open a browser.

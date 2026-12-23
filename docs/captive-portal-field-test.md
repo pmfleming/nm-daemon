@@ -19,16 +19,15 @@ Use this checklist on a network that permits testing. Never record or share port
      | tee /tmp/nm-daemon-portal-events.jsonl
    ```
 
-4. Connect with Shelllist, wait for its captive-portal browser, authenticate, and wait until internet access is available.
-5. Note the frontend status and time at prepare, browser opening and window
-   observation. The frontend now uses `network.portalPrepare`, `portalClaim` and
+4. Connect with Shelllist, wait for the sign-in page in your default browser, authenticate, and wait until internet access is available.
+5. Note the frontend status and time at prepare and at browser opening. The frontend now uses `network.portalPrepare`, `portalClaim` and
    `portalComplete`; the retired shell helper's journal tag/timing fields no
    longer exist. The native UI helper reports `opened`, `failed` or `uncertain`.
 
 The private runtime ledger contains URLs and connection identifiers: do not
 publish it unredacted. Test UI/daemon disappearance after prepare/claim without
 replaying automatic launches; use Sign in or the bar's explicit fallback to retry.
-See [launch intent policy](portal-intents.md). A quickly observed window followed
+See [launch intent policy](portal-intents.md). A quickly opened tab followed
 by a visibly late login page points to hotspot redirection rather than process
 startup. Live tests are manual and must not be run by automated unit tests.
 

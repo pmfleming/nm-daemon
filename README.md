@@ -6,13 +6,12 @@ Local NetworkManager JSON/JSONL adapter and user D-Bus service for Shelllist and
 
 ## Portal execution
 
-The package includes [`nm-portal-launch`](docs/portal-launcher.md), the native
-browser/workspace executor previously built in Shelllist. The UI invokes it only
+The package includes [`nm-portal-launch`](docs/portal-launcher.md), which opens
+a portal page in the user's default browser. The UI invokes it only
 after an acknowledged `network.portalClaim`, in the graphical caller's environment,
 and reports its outcome with `network.portalComplete`. Network identity,
 deduplication, fallback selection and single-use deadlines remain daemon-owned.
-The executable retains the private browser profile and `opened`/`failed`/`uncertain`
-outcomes; it never retries. Run `cargo test --locked --bin nm-portal-launch`.
+The executable reports an `opened`/`failed`/`uncertain` outcome and never retries. Run `cargo test --locked --bin nm-portal-launch`.
 
 ## Current state
 
