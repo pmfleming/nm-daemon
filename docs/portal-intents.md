@@ -23,8 +23,9 @@ policy. It never opens a browser or chooses/focuses a workspace.
 Episode identity binds the system bus GUID, NetworkManager's unique bus owner,
 active connection object path and profile UUID. SSID/display names are not
 identity. Reads fence primary changes and NM restarts. Automatic requests require
-this transport owner's retained successful `wifi.connect` result for the current
-captive primary. Manual requests need a primary, not a captive verdict. The same
+this transport owner's retained successful `wifi.connect` result, whose
+`active_connection` must be the current captive primary. The portal verdict itself
+may arrive after that result. Manual requests need a primary, not a captive verdict. The same
 active object is conservatively one episode even if its connectivity oscillates;
 a new activation creates a new episode.
 

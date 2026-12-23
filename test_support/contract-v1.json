@@ -216,6 +216,14 @@
         "data": {
           "phase": "connected",
           "result": {
+            "active_connection": {
+              "connection_type": "802-11-wireless",
+              "device_iface": "wlan0",
+              "id": "Example",
+              "path": "/org/freedesktop/NetworkManager/ActiveConnection/1",
+              "type_name": "802-11-wireless",
+              "uuid": "11111111-2222-3333-4444-555555555555"
+            },
             "connectivity": {
               "captive_portal": false,
               "check_available": false,
@@ -347,6 +355,14 @@
     ]
   },
   "connect_success": {
+    "active_connection": {
+      "connection_type": "802-11-wireless",
+      "device_iface": "wlan0",
+      "id": "Example",
+      "path": "/org/freedesktop/NetworkManager/ActiveConnection/1",
+      "type_name": "802-11-wireless",
+      "uuid": "11111111-2222-3333-4444-555555555555"
+    },
     "connectivity": {
       "captive_portal": false,
       "check_available": false,

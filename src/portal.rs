@@ -98,15 +98,17 @@ pub(crate) fn validate(
     let (episode, current) = episode_context(nm_owner, status)?;
     if params.mode == Mode::Automatic {
         let result = &proof["event"]["data"]["result"];
-        let previous = &result["connectivity"]["primary_connection"];
+        // The probe usually finishes after the link: the verdict must be current,
+        // the proof only names the activation it has to belong to.
+        let activated = &result["active_connection"];
         if params.fallback
             || !status.captive_portal
             || proof["status"] != "finished"
             || proof["stream"] != "wifi.connect"
             || proof["event"]["event"] != "succeeded"
-            || result["suggest_open_portal"] != true
-            || previous["path"] != current.path
-            || previous["uuid"] != current.uuid
+            || result["status"] != "connected"
+            || activated["path"] != current.path
+            || activated["uuid"] != current.uuid
         {
             return Err(invalid(
                 "automatic portal launch requires this caller's successful connect on the current captive connection",
@@ -258,7 +260,8 @@ mod tests {
         }
     }
     fn proof(status: &ConnectivityStatus) -> Value {
-        json!({"status":"finished", "stream":"wifi.connect", "event":{"event":"succeeded", "data":{"result":{"suggest_open_portal":true, "connectivity":status}}}})
+        json!({"status":"finished", "stream":"wifi.connect", "event":{"event":"succeeded", "data":{"result":{"status":"connected", "suggest_open_portal":false,
+            "connectivity":{"state":"none"}, "active_connection":status.primary_connection}}}})
     }
     #[test]
     fn automatic_proof_and_episode_identity_follow_the_current_network_not_its_label() {
@@ -267,9 +270,11 @@ mod tests {
         assert!(validate(&p, ":1.4", &status, &proof(&status), 100).is_ok());
         assert!(validate(&p, ":1.4", &status, &Value::Null, 100).is_err());
         let mut stale = proof(&status);
-        stale["event"]["data"]["result"]["connectivity"]["primary_connection"]["path"] =
-            json!("/active/2");
+        stale["event"]["data"]["result"]["active_connection"]["path"] = json!("/active/2");
         assert!(validate(&p, ":1.4", &status, &stale, 100).is_err());
+        let mut unidentified = proof(&status);
+        unidentified["event"]["data"]["result"]["active_connection"] = Value::Null;
+        assert!(validate(&p, ":1.4", &status, &unidentified, 100).is_err());
         let mut full = status.clone();
         full.captive_portal = false;
         assert!(validate(&p, ":1.4", &full, &proof(&status), 100).is_err());

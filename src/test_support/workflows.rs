@@ -534,6 +534,9 @@ fn link_completion_and_status_never_wait_for_internet_probe() -> Result<()> {
                     format!("Connected to {network} Example via D-Bus")
                 );
                 assert_eq!(result.connectivity.unwrap().code, 0);
+                let activated = result.active_connection.expect("proven activation");
+                assert_eq!(activated.path, ACTIVE);
+                assert_eq!(activated.uuid, "test-vpn");
                 assert!(!result.suggest_open_portal);
             }
             assert_eq!(fake.state.lock().unwrap().deleted, 0);

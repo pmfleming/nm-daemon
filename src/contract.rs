@@ -13,13 +13,14 @@ use crate::model::{
     HotspotStopResult, HotspotUnavailableReason, IpAddressEntry, IpRouteEntry, IpStatus,
     LinkStateStatus, MeteredStatus, NetworkConnectionSummary, NetworkDeactivateResult,
     NetworkDeviceSummary, NetworkEntry, NetworkHealthEvent, NetworkInventory,
-    NetworkSnapshotMetadata, NetworkSnapshotSource, NetworkStateSummary, ProfileActivationResult,
-    ProfileEnterpriseSettings, ProfileIpSettings, ProfilePrivacy, RadioPowerResult, RadioStatus,
-    SavedWifiConnection, SecretFlags, TypedReason, VpnActivationResult, VpnActiveStatus,
-    VpnDisconnectResult, VpnProfileSummary, VpnStatus, WifiBand, WifiBandSelectionResult,
-    WifiBandStatus, WifiPowerResult, WifiProfileDetails, WifiProfileSecret, WifiSharePayload,
-    WifiStatus, WirelessStatus, active_connection_state_reason, device_state_reason,
-    network_entries_with_profile_matches, security_flags_label, security_label, vpn_state_reason,
+    NetworkSnapshotMetadata, NetworkSnapshotSource, NetworkStateSummary, PrimaryConnectionIdentity,
+    ProfileActivationResult, ProfileEnterpriseSettings, ProfileIpSettings, ProfilePrivacy,
+    RadioPowerResult, RadioStatus, SavedWifiConnection, SecretFlags, TypedReason,
+    VpnActivationResult, VpnActiveStatus, VpnDisconnectResult, VpnProfileSummary, VpnStatus,
+    WifiBand, WifiBandSelectionResult, WifiBandStatus, WifiPowerResult, WifiProfileDetails,
+    WifiProfileSecret, WifiSharePayload, WifiStatus, WirelessStatus,
+    active_connection_state_reason, device_state_reason, network_entries_with_profile_matches,
+    security_flags_label, security_label, vpn_state_reason,
 };
 use crate::protocol::{Method, Stream};
 
@@ -670,12 +671,21 @@ fn contract_connect_identity() -> ConnectTargetIdentity {
 }
 
 fn connected_fixture() -> ConnectResult {
-    ConnectResult::connected(
+    let mut result = ConnectResult::connected(
         "Example",
         "Connected to Example via D-Bus",
         ConnectEnginePath::Dbus,
         Some(ConnectivityStatus::from_nm_code(4)),
-    )
+    );
+    result.active_connection = Some(Box::new(PrimaryConnectionIdentity {
+        path: "/org/freedesktop/NetworkManager/ActiveConnection/1".to_string(),
+        id: "Example".to_string(),
+        uuid: "11111111-2222-3333-4444-555555555555".to_string(),
+        connection_type: "802-11-wireless".to_string(),
+        type_name: Some("802-11-wireless".to_string()),
+        device_iface: Some("wlan0".to_string()),
+    }));
+    result
 }
 
 fn connect_error_fixture() -> ConnectResult {

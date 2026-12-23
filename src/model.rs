@@ -216,6 +216,10 @@ pub(crate) struct ConnectResult {
     pub(crate) ssid: String,
     pub(crate) message: String,
     pub(crate) connectivity: Option<ConnectivityStatus>,
+    /// The activation this success proved. NetworkManager usually probes for a
+    /// portal after the link is up, so a later verdict is matched against this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) active_connection: Option<Box<PrimaryConnectionIdentity>>,
     pub(crate) suggest_open_portal: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) attempts: Vec<ConnectAttemptSummary>,
@@ -241,6 +245,7 @@ impl ConnectResult {
             ssid: ssid.into(),
             message: message.into(),
             connectivity,
+            active_connection: None,
             suggest_open_portal,
             attempts: Vec::new(),
             fallback_used: false,
@@ -260,6 +265,7 @@ impl ConnectResult {
             ssid: ssid.into(),
             message: message.into(),
             connectivity: None,
+            active_connection: None,
             suggest_open_portal: false,
             attempts: Vec::new(),
             fallback_used: false,

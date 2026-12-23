@@ -106,7 +106,18 @@ impl Nm {
             .get_property::<OwnedObjectPath>("PrimaryConnection")
             .ok()
             .filter(|path| path.as_str() != "/")?;
-        let active = self.proxy(path.as_str(), ACTIVE_CONNECTION_IFACE).ok()?;
+        let mut identity = self.active_connection_identity(path.as_str())?;
+        if let Some(primary_type) = super::nonempty_string(root, "PrimaryConnectionType") {
+            identity.type_name = Some(primary_type);
+        }
+        Some(identity)
+    }
+
+    pub(crate) fn active_connection_identity(
+        &self,
+        path: &str,
+    ) -> Option<PrimaryConnectionIdentity> {
+        let active = self.proxy(path, ACTIVE_CONNECTION_IFACE).ok()?;
         let connection_type = active.get_property::<String>("Type").unwrap_or_default();
         let device_iface = active
             .get_property::<Vec<OwnedObjectPath>>("Devices")
@@ -120,9 +131,7 @@ impl Nm {
             path: path.to_string(),
             id: active.get_property("Id").unwrap_or_default(),
             uuid: active.get_property("Uuid").unwrap_or_default(),
-            type_name: super::nonempty_string(root, "PrimaryConnectionType")
-                .or_else(|| Some(connection_type.clone()))
-                .filter(|value| !value.is_empty()),
+            type_name: Some(connection_type.clone()).filter(|value| !value.is_empty()),
             connection_type,
             device_iface,
         })

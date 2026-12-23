@@ -348,6 +348,11 @@ impl<'a> ConnectionMachine<'a> {
         let active_status = cache_active_status(self.nm, self.cancellation);
         let status_elapsed_ms = status_started.elapsed().as_millis();
         let status_available = active_status.is_some();
+        let active_path = self
+            .activation_path
+            .as_ref()
+            .map(ToString::to_string)
+            .or_else(|| active_status.as_ref()?.active_connection_path.clone());
         let connectivity_from_status = active_status.and_then(|status| status.connectivity);
         let (connectivity, connectivity_source) = match connectivity_from_status {
             Some(connectivity) => (Some(connectivity), "wifi-status"),
@@ -360,12 +365,15 @@ impl<'a> ConnectionMachine<'a> {
             connectivity_source,
             "collected post-activation Wi-Fi and connectivity status"
         );
-        let result = ConnectResult::connected(
+        let mut result = ConnectResult::connected(
             self.target.ssid.to_string(),
             outcome.message,
             outcome.path,
             connectivity,
         );
+        result.active_connection = active_path
+            .and_then(|path| self.nm.active_connection_identity(&path))
+            .map(Box::new);
         if let Some(status) = &result.connectivity {
             tracing::info!(
                 ssid = %self.target.ssid,

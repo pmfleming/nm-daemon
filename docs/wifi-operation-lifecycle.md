@@ -9,9 +9,14 @@ diagnostic call requests a fresh probe.
 
 A connected result may therefore have unknown reachability. It must not be
 reported as a failed link or as proof of internet access. Portal launch ownership,
-current-connection fencing, claim and acknowledgement remain mandatory. Automatic
-portal suggestions are only made when the completion snapshot already establishes
-a portal; a later portal verdict exposes the explicit Sign in command instead.
+current-connection fencing, claim and acknowledgement remain mandatory.
+
+NetworkManager starts its probe once the link is up, so the completion snapshot
+normally reads `none`, not `portal`. The result therefore names the activation it
+proved in `active_connection`. A frontend may request an automatic launch for that
+connect when a later `network.connectivity` event reports `portal`; the daemon
+accepts it only while that same activation is primary and still captive.
+`suggest_open_portal` remains the shortcut for a verdict known at completion.
 
 The real D-Bus workflow regression
 `link_completion_and_status_never_wait_for_internet_probe` completes activation
