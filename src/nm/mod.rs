@@ -14,6 +14,7 @@ mod band;
 mod connectivity;
 mod credential_writer;
 mod devices;
+mod dns_fallback;
 mod events;
 mod health;
 mod hotspot;
@@ -49,7 +50,7 @@ pub(super) const AP_IFACE: &str = "org.freedesktop.NetworkManager.AccessPoint";
 pub(super) const NM_DEVICE_TYPE_WIFI: u32 = 2;
 pub(super) const NM_DEVICE_TYPE_MODEM: u32 = 8;
 pub(super) const NM_DEVICE_STATE_DISCONNECTED: u32 = 30;
-pub(super) const NM_DEVICE_STATE_ACTIVATED: u32 = 100;
+pub(crate) const NM_DEVICE_STATE_ACTIVATED: u32 = 100;
 pub(super) const NM_ACTIVE_CONNECTION_STATE_ACTIVATED: u32 = 2;
 
 pub(crate) use crate::variant::ConnectionSettings;

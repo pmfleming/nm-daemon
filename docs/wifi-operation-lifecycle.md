@@ -5,7 +5,23 @@ Wi-Fi activation and internet reachability are separate outcomes. Ordinary
 read NetworkManager's `Connectivity` property. They never invoke
 `CheckConnectivity`. NetworkManager's periodic checks and property-change events
 update reachability independently. Only the explicit `network.connectivity`
-diagnostic call requests a fresh probe.
+diagnostic call and a DNS replacement (below) request a fresh probe.
+
+## Networks whose DNS servers never reply
+
+Some hotspots hand out dead DNS servers. NetworkManager then reports `limited`,
+never `portal`, and no browser can open the sign-in page. When a Wi-Fi device
+activates, the daemon sends each of the network's servers one query on that
+interface. If none replies within three seconds and one of systemd-resolved's
+`FallbackDNS` servers does, it puts that server first on the **live** connection
+with `Reapply` and asks NetworkManager to check again.
+
+- Any reply, even an error, keeps the network's own servers.
+- The saved profile is never written, and the next activation starts afresh.
+- DNS servers or `ignore-auto-dns` chosen by the user are never overridden.
+- An empty `FallbackDNS=` in resolved.conf turns this off.
+
+## Link and reachability
 
 A connected result may therefore have unknown reachability. It must not be
 reported as a failed link or as proof of internet access. Portal launch ownership,

@@ -32,6 +32,7 @@ mod daemon_vpn;
 mod deadline;
 mod diagnose;
 mod discovery;
+mod dns_probe;
 mod error;
 mod forget;
 mod generated {

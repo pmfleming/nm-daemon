@@ -251,10 +251,43 @@ impl DaemonRuntime {
             let _ = control.try_send(Control::NetworkChanged(scope));
         }));
         let health_control = runtime.control.clone();
+        let dns_runtime = Arc::downgrade(&runtime);
         runtime.nm.subscribe_health(Arc::new(move |signal| {
+            if signal.subject == crate::nm::HealthSubject::Device
+                && signal.state == crate::nm::NM_DEVICE_STATE_ACTIVATED
+                && let Some(runtime) = dns_runtime.upgrade()
+            {
+                runtime.replace_silent_dns(Some(signal.path.clone()));
+            }
             let _ = health_control.try_send(Control::HealthSignal(signal));
         }));
+        // A network that came up before this daemon sent its signal already.
+        runtime.replace_silent_dns(None);
         Ok(runtime)
+    }
+
+    /// Give a Wi-Fi link working DNS when its own servers never reply, then let
+    /// NetworkManager look again: only now can it see a sign-in page. This waits
+    /// on the network, so it stays off the bounded request lanes.
+    fn replace_silent_dns(&self, device: Option<String>) {
+        let nm = Arc::clone(&self.nm);
+        self.tokio.spawn_blocking(move || {
+            let result = nm.scoped().and_then(|nm| {
+                let devices = match device {
+                    Some(device) => vec![device],
+                    None => nm.wifi_device_paths()?,
+                };
+                for device in devices {
+                    if nm.replace_silent_dns(&device)?.is_some() {
+                        nm.connectivity_check()?;
+                    }
+                }
+                Ok(())
+            });
+            if let Err(error) = result {
+                tracing::debug!(error = %crate::error::err_chain(&error), "could not check the network's DNS servers");
+            }
+        });
     }
 
     pub(crate) fn network_manager_connection(&self) -> crate::sync_dbus::Connection {

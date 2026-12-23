@@ -11,9 +11,9 @@ use zbus::{Connection, Proxy};
 
 use crate::error::{DomainError, ErrorOperation, ensure_domain};
 
-const RESOLVED_DESTINATION: &str = "org.freedesktop.resolve1";
-const RESOLVED_PATH: &str = "/org/freedesktop/resolve1";
-const RESOLVED_INTERFACE: &str = "org.freedesktop.resolve1.Manager";
+pub(crate) const RESOLVED_DESTINATION: &str = "org.freedesktop.resolve1";
+pub(crate) const RESOLVED_PATH: &str = "/org/freedesktop/resolve1";
+pub(crate) const RESOLVED_INTERFACE: &str = "org.freedesktop.resolve1.Manager";
 const MDNS_DOMAIN: &str = "local";
 const AF_UNSPEC: i32 = 0;
 const AF_INET: i32 = 2;
