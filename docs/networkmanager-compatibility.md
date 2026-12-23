@@ -8,8 +8,8 @@ They do not deploy a host package or migrate host profiles.
 | Target | NetworkManager | Wi-Fi backends |
 | --- | --- | --- |
 | Minimum adapter baseline | 1.56.0 from locked Nixpkgs `8eeec934ae0dbeca3d7868c059568a65c08b2fc3` | wpa_supplicant, IWD |
-| Production candidate | 1.58.1, `7406dfbcc35beed79bf2734e3e7376ead320bd99`, with IWD-mode, PEAP-label, device-lifetime and CLAT-checksum fixes | wpa_supplicant, IWD |
-| Development compatibility only | **1.59.2-dev**, `ed279d788f3b1443254f8ba5a8a3217cf1cf9596` | wpa_supplicant, IWD |
+| Production candidate | 1.58.2 (untagged `nm-1-58`), `f725ea7ad13f369fc87a4d9b5b0b0e3f1d7897aa`, with the PEAP-label fix | wpa_supplicant, IWD |
+| Development compatibility only | **1.59.3-dev**, `3f17e8ad6ab0ccc1f9ddbf67b67e8640b3778bf5` | wpa_supplicant, IWD |
 
 The development target is **not released 1.60**. Its source hash is pinned; it is
 never selected by the opt-in production module. Stable and development packages

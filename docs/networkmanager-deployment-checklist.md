@@ -72,8 +72,8 @@ busctl --system get-property org.freedesktop.NetworkManager \
 nmcli --version
 ```
 
-Require running NM and installed nmcli **1.58.1**, the intended stable package's
-`share/nm-daemon/networkmanager-provenance.json` (six reviewed backports), and the
+Require running NM and installed nmcli **1.58.2**, the intended stable package's
+`share/nm-daemon/networkmanager-provenance.json` (one backport), and the
 new nm-daemon executable. Normalize `/bin`/`/sbin` symlinks when comparing paths.
 Root `/proc` access may require sudo; an inaccessible executable is **unknown**,
 not a successful match.

@@ -42,7 +42,17 @@ just connect-parity-probe --execute --order alternate --skip-needs-secret
 
 ## NetworkManager 1.58/1.60 review
 
-Latest review: GitHub `main` through [`ed1f38cd449b`](https://github.com/NetworkManager/NetworkManager/commit/ed1f38cd449b32e935d994eed61600230cf4004b), reviewed October 7, 2026. This is still **1.59.2-dev**, not released 1.60. The delta from the September 7 baseline `8835a2f61f` changes no infrastructure-Wi-Fi D-Bus method signatures used here; P2P documentation and ifcfg-rh removal are separate concerns.
+Latest review: GitHub `main` through [`3f17e8ad6ab0`](https://github.com/NetworkManager/NetworkManager/commit/3f17e8ad6ab0ccc1f9ddbf67b67e8640b3778bf5) (**1.59.3-dev**, not released 1.60) and the stable `nm-1-58` branch through `f725ea7ad13f` (1.58.2, untagged), reviewed December 23, 2026.
+
+### December 23 alignment
+
+The delta from `ed1f38cd449b` changes no D-Bus method or signal that nm-daemon uses.
+
+- **Package, not adapter:** the DHCP fixes (CVE-2026-132787, CVE-2026-135229), the inverted supplicant `disconnect_cb()` condition, Wi-Fi Network Cost parsing, MAC-denylist parsing, address-conflict handling and CLAT changes are core-owned. They arrive with the [pinned stable package](networkmanager-upgrade.md).
+- `VersionId` moved in the introspection XML from `Settings` to `Settings.Connection`. That corrects the documentation; the credential writer already reads it from the profile object.
+- `Reload` returns configuration errors from 1.60. nm-daemon does not call it.
+- New in 1.60: `802-1x.server-cert-hash`, `link.admin-state`, the P2P peer's `WpsConfigMethods` and a `prepare` dispatcher event. nm-daemon exposes none of them. Bridge-port properties do not apply to Wi-Fi profiles.
+- Portal timing: NetworkManager probes after activation, so the completion snapshot reads `none`. See [the lifecycle notes](wifi-operation-lifecycle.md) for how a later verdict is handled.
 
 ### October upgrade alignment
 

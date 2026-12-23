@@ -2,16 +2,22 @@
 
 ## Production package
 
-The reviewed production baseline is NetworkManager **1.58.1**, source commit
-`7406dfbcc35beed79bf2734e3e7376ead320bd99`, with these upstream backports:
+The reviewed production baseline is NetworkManager **1.58.2**, source commit
+[`f725ea7ad13f`](https://github.com/NetworkManager/NetworkManager/commit/f725ea7ad13f369fc87a4d9b5b0b0e3f1d7897aa)
+on upstream's stable `nm-1-58` branch. Its release notes are complete but 1.58.2
+was **not tagged** on December 23, 2026. It is pinned ahead of the tag because it
+fixes two flaws in the DHCP clients that 1.58.1 still has:
 
-- [`f84bd5115485`](https://github.com/NetworkManager/NetworkManager/commit/f84bd5115485a78a5f8c12e910c5b7a0674bd0e3): create new IWD mirrored profiles atomically with `0600` permissions.
+- CVE-2026-132787: an on-link attacker can crash NetworkManager with a malformed
+  DHCPv4 OFFER or ACK. Any public Wi-Fi is such a link.
+- CVE-2026-135229: a use-after-free on repeated DHCPv6 leases.
+
+The branch already contains five of the six earlier backports (IWD file mode,
+device lifetime and the CLAT checksums). One remains:
+
 - [`cca7761701c6`](https://github.com/NetworkManager/NetworkManager/commit/cca7761701c6c727bcfdf2e7517a73220ba6df4c): accept explicit `phase1-peaplabel="0"` when generating supplicant configuration.
-- [`f772ae0108d8`](https://github.com/NetworkManager/NetworkManager/commit/f772ae0108d80741c485a3847793cf1a5d6c4e1a): retain the device during queued state transitions (use-after-free fix).
-- [`38698689ccf3`](https://github.com/NetworkManager/NetworkManager/commit/38698689ccf33229e427bcfcf1041ddf31aa0430), [`03ab223b9da9`](https://github.com/NetworkManager/NetworkManager/commit/03ab223b9da95e423ea3e236b368caf6308efb50), [`ab4c4c62762e`](https://github.com/NetworkManager/NetworkManager/commit/ab4c4c62762ec1b92aae7c2c5f4128858be448f5): correct CLAT ICMP checksum handling.
 
-The 1.58.1 source already contains the private-CA-directory security restriction
-and hidden-network/band matching fix; they do not need duplicate backports.
+Move the pin to the 1.58.2 tag once it exists.
 
 `packages.x86_64-linux.networkmanagerStable` pins the source and patch hashes,
 rebases the Nixpkgs path integration patch (the old ping helper was removed),
@@ -20,9 +26,8 @@ configuration and Wi-Fi device suites, including the PEAP and hidden-AP regressi
 CLAT is compiled in but remains opt-in at runtime; these pure suites are not
 CLAT traffic certification. Package provenance is
 installed at `share/nm-daemon/networkmanager-provenance.json`. The version string
-alone cannot identify backports. Recheck upstream releases before future updates;
-As of October 20, 2026, 1.58.2 is still an unreleased maintenance version,
-not a release tag. See the [current rollout](networkmanager-rollout-2026-10-20.md).
+alone cannot identify backports. Recheck upstream releases before future updates.
+The [October rollout](networkmanager-rollout-2026-10-20.md) records the previous pin.
 
 Build without switching the host:
 
@@ -71,7 +76,7 @@ build alone is not evidence of successful live Wi-Fi authentication.
 See the [pinned compatibility gates](networkmanager-compatibility.md) for minimum,
 patched-stable and development targets across wpa_supplicant/IWD, test scope and
 commands. `debug diagnose` now reports running D-Bus NM and installed nmcli
-versions separately. The development package is test-only **1.59.2-dev**, not a
+versions separately. The development package is test-only **1.59.3-dev**, not a
 released 1.60 or the production module's default. Credential compatibility policy
 is centralized in `src/networkmanager_compatibility.rs`. Any new version, or a new
 development revision with the same version string, requires both native storage

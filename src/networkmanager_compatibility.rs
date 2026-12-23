@@ -6,5 +6,5 @@
 //! the exact tested revisions/patches live in nix/networkmanager.nix/provenance.
 
 pub(crate) fn validated_storage_version(version: &str) -> bool {
-    matches!(version, "1.56.0" | "1.58.1" | "1.59.2-dev")
+    matches!(version, "1.56.0" | "1.58.1" | "1.58.2" | "1.59.3-dev")
 }

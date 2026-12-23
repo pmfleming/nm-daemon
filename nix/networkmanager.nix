@@ -5,46 +5,23 @@
   development ? false,
 }:
 let
-  version = if development then "1.59.2-dev" else "1.58.1";
+  version = if development then "1.59.3-dev" else "1.58.2";
+  # Stable is the nm-1-58 branch at its finished 1.58.2 release notes; upstream
+  # has not tagged 1.58.2 yet. Move to the tag when it exists.
   revision =
     if development then
-      "ed279d788f3b1443254f8ba5a8a3217cf1cf9596"
+      "3f17e8ad6ab0ccc1f9ddbf67b67e8640b3778bf5"
     else
-      "7406dfbcc35beed79bf2734e3e7376ead320bd99";
+      "f725ea7ad13f369fc87a4d9b5b0b0e3f1d7897aa";
   fixes =
     if development then
       [ ]
     else
       [
         {
-          revision = "f84bd5115485a78a5f8c12e910c5b7a0674bd0e3";
-          hash = "sha256-8B4MwgbkKyVqyylKp0zRyG3gy6dfWhLwtsMURAtEf0k=";
-          purpose = "Create new IWD mirrored profiles atomically with mode 0600";
-        }
-        {
           revision = "cca7761701c6c727bcfdf2e7517a73220ba6df4c";
           hash = "sha256-NQcPQKBZEW86+bwSnieUU/ln9Hp/GR65k7CvbyGcds8=";
           purpose = "Accept peaplabel=0 in supplicant configuration verification";
-        }
-        {
-          revision = "f772ae0108d80741c485a3847793cf1a5d6c4e1a";
-          hash = "sha256-WILKnk2oHNu4Yg1TPeHqEQky1r55xF94gEJyJdJi0Eg=";
-          purpose = "Keep devices alive throughout queued state transitions";
-        }
-        {
-          revision = "38698689ccf33229e427bcfcf1041ddf31aa0430";
-          hash = "sha256-FFCzAX7Kg6afywO5HPAtjFqIOlxC2/+Qv/xSdbYXgqE=";
-          purpose = "Use the inner IPv6 pseudo-header for CLAT ICMP checksums";
-        }
-        {
-          revision = "03ab223b9da95e423ea3e236b368caf6308efb50";
-          hash = "sha256-ChOoqvRMChbJeyqdNll28Hf1SN+ZwYiDz+vcyTWHLUI=";
-          purpose = "Preserve CLAT ICMP checksums with truncated inner L4 headers";
-        }
-        {
-          revision = "ab4c4c62762ec1b92aae7c2c5f4128858be448f5";
-          hash = "sha256-8roerGBS23Yd8RFmdZ8Nq359uvNHzCaWwEBck6sTZfE=";
-          purpose = "Handle zero-checksum UDP packets quoted inside CLAT ICMP";
         }
       ];
   # BPF cannot accept the host compiler wrapper's stack/zero-register hardening
@@ -66,9 +43,9 @@ pkgs.networkmanager.overrideAttrs (old: {
     url = "https://codeload.github.com/NetworkManager/NetworkManager/tar.gz/${revision}";
     hash =
       if development then
-        "sha256-0KnO1cFXDFZEPht1dczHdIz1AuKpukQcla6UyWS4bbU="
+        "sha256-fx6H0mWpjWOBUNxvpsZSDdx+ryjZFcc4ZKENErRplgA="
       else
-        "sha256-hDMGrVSjAG73pgumKTKjogFcyH1GvUOP1ayQbZUsiNY=";
+        "sha256-i0P+mT96QkcqVdUowVh86hzBWYBTVpSySK/U7ucyoNY=";
   };
   patches =
     (builtins.filter (patch: !(pkgs.lib.hasSuffix "-fix-paths.patch" (toString patch))) (
@@ -83,7 +60,7 @@ pkgs.networkmanager.overrideAttrs (old: {
       fix:
       pkgs.fetchpatch {
         url = "https://github.com/NetworkManager/NetworkManager/commit/${fix.revision}.patch";
-        # Development release notes do not apply to the released stable tree.
+        # Development release notes do not apply to the stable tree.
         excludes = [ "NEWS" ];
         inherit (fix) hash;
       }
