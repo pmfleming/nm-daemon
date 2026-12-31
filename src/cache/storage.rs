@@ -363,6 +363,10 @@ pub(crate) fn log_path() -> PathBuf {
     cache_dir().join("nm-daemon.log")
 }
 
+pub(crate) fn log_database_path() -> PathBuf {
+    state_dir().join("logs-turso-v1.db")
+}
+
 fn cache_dir() -> PathBuf {
     match std::env::var_os("XDG_RUNTIME_DIR") {
         Some(runtime_dir) => PathBuf::from(runtime_dir).join(CACHE_DIR_NAME),

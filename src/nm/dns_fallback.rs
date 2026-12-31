@@ -6,6 +6,7 @@
 //! the fallback ones systemd-resolved is already configured with, and they go on
 //! the live connection only: the saved profile is never written.
 use std::net::{IpAddr, Ipv4Addr};
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 use zbus::OwnedObjectPath;
@@ -94,19 +95,26 @@ impl Nm {
         let servers = self.network_dns(&path)?;
         let interface: String = device.get_property("Interface")?;
         // Without any server systemd-resolved already uses its fallback ones.
-        if servers.is_empty() || probe(&interface, &servers, NETWORK_WAIT)?.is_some() {
+        if servers.is_empty() {
+            return Ok(None);
+        }
+        let started = Instant::now();
+        if let Some(server) = probe(&interface, &servers, NETWORK_WAIT)? {
+            tracing::debug!(%interface, %server, elapsed_ms = started.elapsed().as_millis(), "network DNS server replied");
             return Ok(None);
         }
         let Some(fallback) = probe(&interface, &self.resolver_fallback_dns()?, FALLBACK_WAIT)?
         else {
-            tracing::info!(%interface, ?servers, "network DNS servers do not reply and neither does a fallback");
+            tracing::info!(%interface, ?servers, elapsed_ms = started.elapsed().as_millis(), "network DNS servers do not reply and neither does a fallback");
             return Ok(None);
         };
+        let probe_ms = started.elapsed().as_millis();
         // The probes took seconds. Patch what is applied now, and let NM reject
         // a concurrent change by its version.
         let (mut settings, version) = applied()?;
         let current: OwnedObjectPath = device.get_property("ActiveConnection")?;
         if current != active || version == 0 || !uses_automatic_dns(&settings) {
+            tracing::info!(%interface, probe_ms, "connection changed during the DNS probe; leaving its servers alone");
             return Ok(None);
         }
         let ipv4 = settings.entry("ipv4".to_string()).or_default();
@@ -115,10 +123,14 @@ impl Nm {
             "dns-data".to_string(),
             owned_value(vec![fallback.to_string()])?,
         );
+        // NetworkManager authorizes this call first, which can stall while the
+        // system's name service is waiting for the same dead servers.
+        tracing::info!(%interface, ?servers, %fallback, probe_ms, "network DNS servers do not reply; asking NetworkManager to use a fallback");
+        let reapply = Instant::now();
         device
             .call::<_, _, ()>("Reapply", &(settings, version, PRESERVE_EXTERNAL_IP))
             .with_context(|| format!("apply fallback DNS on {path}"))?;
-        tracing::warn!(%interface, ?servers, %fallback, "network DNS servers do not reply; using a fallback for this connection");
+        tracing::warn!(%interface, ?servers, %fallback, probe_ms, reapply_ms = reapply.elapsed().as_millis(), "network DNS servers do not reply; using a fallback for this connection");
         Ok(Some(fallback))
     }
 

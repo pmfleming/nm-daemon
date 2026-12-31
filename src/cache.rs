@@ -17,7 +17,9 @@ use crate::model::{
 use self::merge::{mark_inactive, network_key, upsert_connected_access_point};
 use self::storage::{LockedRepository, Repository};
 
-pub(crate) use self::storage::{create_private_dir_all, log_path, reject_symlink_file};
+pub(crate) use self::storage::{
+    create_private_dir_all, log_database_path, log_path, reject_symlink_file,
+};
 
 const CACHE_VERSION: u32 = 2;
 const SNAPSHOT_FILE: &str = "latest.json";

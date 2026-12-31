@@ -11,7 +11,8 @@ pub(crate) struct Cli {
     /// Increase stderr logging verbosity (-v info, -vv debug). Detailed logs always go to the log file.
     #[arg(short, long, global = true, action = ArgAction::Count)]
     pub(crate) verbose: u8,
-    /// Write detailed logs to this file instead of $XDG_RUNTIME_DIR/nm-daemon/nm-daemon.log.
+    /// Write detailed logs to this file. By default the daemon stores them in its log database
+    /// (see `debug logs`) and other commands use $XDG_RUNTIME_DIR/nm-daemon/nm-daemon.log.
     #[arg(long, global = true)]
     pub(crate) log_file: Option<PathBuf>,
     /// Bypass the user D-Bus service and run the command implementation in this process.
@@ -205,6 +206,40 @@ pub(crate) enum DebugCommand {
     ContractFixtures,
     /// Print the canonical D-Bus method and stream registry.
     ProtocolRegistry,
+    /// Print what the daemon stored in its log database, oldest first.
+    Logs(LogsOptions),
+}
+
+#[derive(Clone, Args)]
+pub(crate) struct LogsOptions {
+    /// Only the last this many minutes.
+    #[arg(long, value_name = "MINUTES")]
+    pub(crate) since: Option<u32>,
+    /// This level and anything more severe.
+    #[arg(long, value_enum, default_value_t = LogLevel::Debug)]
+    pub(crate) level: LogLevel,
+    /// Only records whose source, message or fields contain this text, ignoring case.
+    #[arg(long, value_name = "TEXT")]
+    pub(crate) grep: Option<String>,
+    /// At most this many of the newest matches.
+    #[arg(long, default_value_t = 500)]
+    pub(crate) limit: u32,
+    /// Keep printing new records until interrupted.
+    #[arg(long)]
+    pub(crate) follow: bool,
+    /// One JSON object per line.
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+/// In the order the log database numbers them.
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(crate) enum LogLevel {
+    Error = 1,
+    Warn,
+    Info,
+    Debug,
+    Trace,
 }
 
 #[derive(Clone, Args)]

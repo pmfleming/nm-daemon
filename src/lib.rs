@@ -38,6 +38,7 @@ mod forget;
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/generated_config.rs"));
 }
+mod log_store;
 mod logging;
 mod model;
 mod network_credentials;

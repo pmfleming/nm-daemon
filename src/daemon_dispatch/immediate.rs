@@ -32,13 +32,16 @@ fn dispatch_params(
 ) -> Result<Value> {
     match method {
         Method::NetworkPortalPrepare => {
-            crate::portal::prepare(runtime, owner, parse_required_params(params_json)?)
+            let params = parse_required_params(params_json)?;
+            crate::portal::log_refusal("prepare", crate::portal::prepare(runtime, owner, params))
         }
         Method::NetworkPortalClaim => {
-            crate::portal::claim(runtime, owner, parse_required_params(params_json)?)
+            let params = parse_required_params(params_json)?;
+            crate::portal::log_refusal("claim", crate::portal::claim(runtime, owner, params))
         }
         Method::NetworkPortalComplete => {
-            crate::portal::complete(owner, parse_required_params(params_json)?)
+            let params = parse_required_params(params_json)?;
+            crate::portal::log_refusal("complete", crate::portal::complete(owner, params))
         }
         Method::WifiQrRender => crate::daemon_qr::call_render(parse_required_params(params_json)?),
         Method::WifiQrParse => crate::daemon_qr::call_parse(parse_required_params(params_json)?),

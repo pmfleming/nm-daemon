@@ -12,6 +12,8 @@ pub(crate) mod network_updates;
 pub(crate) mod observation;
 use network_updates::NetworkUpdates;
 
+const SLOW_REFRESH: Duration = Duration::from_millis(500);
+
 #[derive(Default)]
 pub(crate) struct SharedPayloads {
     pub(crate) status: Option<Value>,
@@ -139,7 +141,15 @@ pub(crate) fn refresh_payloads(
             })
             .and_then(log_typed_refresh_error),
     };
-    tracing::debug!(
+    let elapsed = started.elapsed();
+    // Clients refresh every few seconds: only a slow refresh is news.
+    if elapsed >= SLOW_REFRESH {
+        tracing::info!(
+            elapsed_ms = elapsed.as_millis(),
+            "slow NetworkManager status refresh"
+        );
+    }
+    tracing::trace!(
         need_connectivity,
         need_inventory,
         need_networks,
@@ -153,7 +163,7 @@ pub(crate) fn refresh_payloads(
             .and_then(|value| value.get("state"))
             .and_then(|value| value.as_str())
             .unwrap_or("unavailable"),
-        elapsed_ms = started.elapsed().as_millis(),
+        elapsed_ms = elapsed.as_millis(),
         "refreshed shared NetworkManager subscription payloads"
     );
     payloads

@@ -21,8 +21,7 @@ async fn run_inner() -> Result<()> {
         direct,
         command,
     } = Cli::parse();
-    let log_path = logging::init(verbose, log_file)?;
-    tracing::debug!(path = %log_path.display(), "using log file");
+    let _log_guard = logging::init(verbose, log_file, matches!(command, Command::Daemon))?;
 
     match command {
         Command::Client => return crate::client::run().await,
@@ -135,6 +134,7 @@ fn run_wifi_command(command: WifiCommand) -> Result<()> {
 
 fn run_debug_command(command: DebugCommand) -> Result<()> {
     match command {
+        DebugCommand::Logs(options) => crate::log_store::print(&options),
         DebugCommand::Diagnose { json } => with_nm(|nm| crate::diagnose::print_diagnosis(nm, json)),
         DebugCommand::ContractFixture => crate::contract::print_shelllist_contract_fixture(),
         DebugCommand::ContractFixtures => crate::contract::print_method_contract_fixtures(),

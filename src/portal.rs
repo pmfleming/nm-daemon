@@ -155,11 +155,34 @@ pub(crate) fn prepare(
     let intent = validate(&params, &nm_owner, &status, &proof, now)?;
     let fallback = params.fallback;
     let intent = with_ledger(|ledger| ledger.reserve(intent, owner, fallback, now))?;
+    match &intent {
+        Some(intent) => tracing::info!(
+            launch_id = %intent.launch_id,
+            reason = ?intent.reason,
+            url = %intent.url,
+            fallback,
+            captive_portal = status.captive_portal,
+            connect_request_id = params.connect_request_id.as_deref(),
+            "portal launch prepared"
+        ),
+        None => tracing::info!(
+            reason = ?params.mode,
+            connect_request_id = params.connect_request_id.as_deref(),
+            "portal launch suppressed: this connection already had its automatic one"
+        ),
+    }
     api_data_value(
         "portal",
         &serde_json::json!({"decision": if intent.is_some() { "launch" } else { "suppressed" }, "intent": intent}),
         "serialize portal intent",
     )
+}
+
+/// A refused step explains a sign-in page that never opened.
+pub(crate) fn log_refusal<T>(step: &str, result: Result<T>) -> Result<T> {
+    result.inspect_err(|error| {
+        tracing::warn!(step, error = %crate::error::err_chain(error), "portal launch refused");
+    })
 }
 
 fn with_ledger<T>(action: impl FnOnce(&mut ledger::Ledger) -> Result<T>) -> Result<T> {
@@ -214,6 +237,7 @@ pub(crate) fn claim(
             now_ms(),
         )
     })?;
+    tracing::info!(launch_id = %intent.launch_id, reason = ?intent.reason, "portal launch claimed");
     api_data_value(
         "portal",
         &serde_json::json!({"intent": intent}),
@@ -224,6 +248,7 @@ pub(crate) fn claim(
 pub(crate) fn complete(owner: Option<&str>, params: CompleteParams) -> Result<Value> {
     let owner = owner.ok_or_else(|| invalid("portal completion requires a transport owner"))?;
     with_ledger(|ledger| ledger.complete(&params.launch_id, owner, params.outcome))?;
+    tracing::info!(launch_id = %params.launch_id, outcome = ?params.outcome, "portal launch completed");
     api_data_value(
         "portal",
         &serde_json::json!({"launch_id":params.launch_id,"outcome":params.outcome}),

@@ -19,7 +19,7 @@ impl Nm {
             .into_iter()
             .filter_map(|path| self.wifi_device(path).transpose())
             .collect::<Result<_>>()?;
-        tracing::debug!(count = wifi_devices.len(), "discovered Wi-Fi devices");
+        tracing::trace!(count = wifi_devices.len(), "discovered Wi-Fi devices");
         Ok(wifi_devices)
     }
 
@@ -35,7 +35,7 @@ impl Nm {
             .get_property("Interface")
             .unwrap_or_else(|_| path.to_string());
         drop(device);
-        tracing::debug!(path = %path, iface = %iface, "found Wi-Fi device");
+        tracing::trace!(path = %path, iface = %iface, "found Wi-Fi device");
         Ok(Some(WifiDevice { path, iface }))
     }
 
@@ -196,7 +196,7 @@ impl Nm {
             );
         }
         sort_access_points_nmcli_like(&mut aps);
-        tracing::debug!(
+        tracing::trace!(
             count = aps.len(),
             "listed exact visible Wi-Fi access points"
         );

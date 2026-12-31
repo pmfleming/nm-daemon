@@ -8,7 +8,7 @@ Use this checklist on a network that permits testing. Never record or share port
 2. Follow the daemon log while connecting with Shelllist:
 
    ```sh
-   tail -F "${XDG_RUNTIME_DIR:-/run/user/$UID}/nm-daemon/nm-daemon.log"
+   nm-daemon debug logs --since 1 --follow
    ```
 
 3. Optionally capture the frontend-facing continuous states in a separate terminal:
@@ -42,7 +42,12 @@ Relevant daemon records include:
 
 - `NetworkManager connectivity check completed`, with `elapsed_ms`, state, and code;
 - `collected post-activation Wi-Fi and connectivity status`, with status latency and source;
-- `refreshed shared NetworkManager subscription payloads`, with refresh latency;
-- `emitting NetworkManager connectivity transition`, with previous and current states.
+- `emitting NetworkManager connectivity transition`, with previous and current states;
+- `network DNS servers do not reply; using a fallback for this connection`, with
+  `probe_ms` and `reapply_ms`. A long `reapply_ms` means NetworkManager was slow
+  to accept the change, not that the probe was slow;
+- `portal launch prepared`, `claimed`, `completed`, `suppressed` or `refused`.
+  `reason` tells an automatic launch from a manual one, and `launch_id` ties the
+  steps of one launch together.
 
 If the sequence differs, retain timestamps and state/code fields. Before sharing logs, redact SSIDs, BSSIDs, object paths, and any hotspot-specific identifiers that should remain private.
